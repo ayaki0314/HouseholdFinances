@@ -1,13 +1,4 @@
 {
-  "indexes": [
-    {
-      "collectionGroup": "ledger",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "email", "order": "ASCENDING" },
-        { "fieldPath": "spreadsheetId", "order": "ASCENDING" }
-      ]
-    }
-  ],
+  "indexes": [],
   "fieldOverrides": []
 }

@@ -44,6 +44,4 @@ export const COL = {
   pendingEntries: "pendingEntries",
   /** LINE から届いて、まだシートに反映していない定期（金額はシートに書くまでの間だけここに置く） */
   pendingRecurring: "pendingRecurring",
-  /** 通知用の最小限の記録（日付・勘定科目・金額） */
-  ledger: "ledger",
 } as const;

@@ -101,7 +101,7 @@ npx firebase-tools deploy --only firestore
 - `use --add`：1-1 のプロジェクトを選び、別名は `default` と入力。
 - 「Deploy complete!」と出れば成功です。
 
-**Node.js を入れずに済ませる方法**：Firebase Console → Firestore →「ルール」タブで `allow read, write: if false;` になっていることを確認（本番環境モードなら最初からそうなっています）。「インデックス」タブ →「複合」→「インデックスを追加」で、コレクション ID `ledger`、フィールド `email`（昇順）と `spreadsheetId`（昇順）、スコープ「コレクション」を作る。このインデックスは LINE の週間通知だけが使うので、後回しでも構いません。
+**Node.js を入れずに済ませる方法**：Firebase Console → Firestore →「ルール」タブで `allow read, write: if false;` になっていることを確認（本番環境モードなら最初からそうなっています）。複合インデックスは不要です。
 
 ここで使うのは `firebase.json`・`firestore.rules`・`firestore.indexes.json` の 3 つだけなので、`npm install`（アプリの部品の取得）は不要です。
 
@@ -263,13 +263,14 @@ Cloud Scheduler の利用には、Google Cloud の請求先アカウント（ク
 
 | 名前 | 頻度（cron） | URL | 内容 |
 |---|---|---|---|
-| `hf-weekly` | `0 9 * * 1` | `https://<本番URL>/api/cron/weekly` | 毎週月曜 9:00。先週の支出 |
 | `hf-month-end` | `0 15 * * *` | `https://<本番URL>/api/cron/month-end` | 毎日 15:00（月末の前日だけ送信）。定期の内容と時期（金額なし） |
 | `hf-login-reminder` | `0 12 * * *` | `https://<本番URL>/api/cron/login-reminder` | 毎日 12:00。共有・未反映のログイン催促 |
 
 `Authorization` の値は `Bearer ` のあとに半角スペースを 1 つ入れ、続けて `CRON_SECRET` をそのまま貼ります。
 
 > 以前の手順で `hf-recurring-end` を作っていた場合は、不要になったので削除してかまいません（残っていても何もしません）。
+
+> 以前の手順で `hf-weekly`（週間通知）を作っていた場合も、不要になったので削除してかまいません。支出の金額は Firestore に保存しないため、週間通知は廃止しました。
 
 ### 6-3. ターミナルで作る方法（慣れている人向け）
 ```
@@ -283,13 +284,12 @@ mk() {
     --uri="$APP/api/cron/$1" --http-method=POST \
     --headers="Authorization=Bearer $SECRET"
 }
-mk weekly         "0 9 * * 1"
 mk month-end      "0 15 * * *"
 mk login-reminder "0 12 * * *"
 ```
 
 ### 6-4. 試す
-Cloud Scheduler の一覧で、ジョブの「…」→「強制実行」→ 「結果」が成功（`200`）になることを確認。LINE 連携済みなら、条件を満たすときだけ通知が届きます（たとえば `hf-weekly` は、連携済みの人に先週の支出が届きます）。
+Cloud Scheduler の一覧で、ジョブの「…」→「強制実行」→ 「結果」が成功（`200`）になることを確認。LINE 連携済みなら、条件を満たすときだけ通知が届きます（たとえば `hf-month-end` は、月末の前日だけ、登録中の定期の内容が届きます）。
 
 ---
 

@@ -14,7 +14,7 @@ export interface EntryRow {
   accountTitle: string;
   /** 内容 */
   content: string;
-  /** 日付 YYYY-MM-DD（日別表示・週間通知のために追加した列） */
+  /** 日付 YYYY-MM-DD（日別表示のために追加した列） */
   date: string;
 }
 

@@ -3,9 +3,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { createHash, randomInt } from "node:crypto";
 import { COL, db } from "./firebase";
 import type { ParsedEntry, ParsedRecurring } from "../lineParser";
-import type { EntryRow } from "../types";
 import type { RecurringItem, RecurringKind } from "../recurring";
-import { amountValue } from "../amount";
 
 export const emailKey = (email: string) => email.trim().toLowerCase();
 
@@ -312,16 +310,6 @@ export async function addPendingEntries(email: string, entries: ParsedEntry[]) {
   for (const entry of entries) {
     const ref = db().collection(COL.pendingEntries).doc();
     batch.set(ref, { email: emailKey(email), entry, createdAt: FieldValue.serverTimestamp() });
-    // 通知用の記録（シート反映前でも週間通知に含める）
-    batch.set(db().collection(COL.ledger).doc(), {
-      email: emailKey(email),
-      pendingId: ref.id,
-      spreadsheetId: null,
-      month: Number(entry.date.slice(5, 7)),
-      date: entry.date,
-      accountTitle: entry.accountTitle,
-      expense: amountValue(entry.expense),
-    });
   }
   await batch.commit();
 }
@@ -337,10 +325,6 @@ export async function removePendingEntries(ids: string[]) {
   if (!ids.length) return;
   const batch = db().batch();
   ids.forEach((id) => batch.delete(db().collection(COL.pendingEntries).doc(id)));
-  for (let i = 0; i < ids.length; i += 30) {
-    const q = await db().collection(COL.ledger).where("pendingId", "in", ids.slice(i, i + 30)).get();
-    q.docs.forEach((d) => batch.delete(d.ref));
-  }
   await batch.commit();
 }
 
@@ -369,47 +353,4 @@ export async function removePendingRecurring(ids: string[]) {
   const batch = db().batch();
   ids.forEach((id) => batch.delete(db().collection(COL.pendingRecurring).doc(id)));
   await batch.commit();
-}
-
-// ---------- ledger（週間通知用。日付・勘定科目・通常の支出額だけ。定期の金額は入れない） ----------
-export async function ledgerAdd(spreadsheetId: string, entries: Pick<EntryRow, "date" | "accountTitle" | "expense">[]) {
-  const rows = entries
-    .map((e) => ({ date: e.date, accountTitle: e.accountTitle, expense: amountValue(e.expense) }))
-    .filter((e) => e.date && e.expense !== 0);
-  if (!rows.length) return;
-  const col = db().collection(COL.ledger);
-  const batch = db().batch();
-  for (const r of rows) {
-    batch.set(col.doc(), { spreadsheetId, pendingId: null, month: Number(r.date.slice(5, 7)), ...r });
-  }
-  await batch.commit();
-}
-
-/** 変更前の行に対応する記録を 1 件外す（同じ日・科目・金額の記録のうち 1 件） */
-export async function ledgerRemove(spreadsheetId: string, row: { date: string; accountTitle: string; values: { expense: number } }) {
-  if (!row.date || row.values.expense === 0) return;
-  const q = await db()
-    .collection(COL.ledger)
-    .where("spreadsheetId", "==", spreadsheetId)
-    .where("date", "==", row.date)
-    .get();
-  const hit = q.docs.find((d) => d.get("accountTitle") === row.accountTitle && d.get("expense") === row.values.expense);
-  if (hit) await hit.ref.delete();
-}
-
-export async function ledgerBetween(
-  user: UserDoc,
-  fromIso: string,
-  toIso: string,
-): Promise<{ accountTitle: string; expense: number }[]> {
-  const col = db().collection(COL.ledger);
-  const results: { accountTitle: string; expense: number; date: string }[] = [];
-  const ids = user.spreadsheetIds ?? [];
-  for (let i = 0; i < ids.length; i += 30) {
-    const q = await col.where("spreadsheetId", "in", ids.slice(i, i + 30)).get();
-    q.docs.forEach((d) => results.push(d.data() as never));
-  }
-  const pending = await col.where("email", "==", user.email).where("spreadsheetId", "==", null).get();
-  pending.docs.forEach((d) => results.push(d.data() as never));
-  return results.filter((r) => r.date >= fromIso && r.date <= toIso);
 }

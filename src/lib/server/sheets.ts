@@ -4,7 +4,6 @@ import { amountValue, safeText } from "../amount";
 import { MONTHS, TOTAL_SHEET, inputSheet, outputFormulaRows, outputSheet, parseTotal, totalFormulaRows } from "../sheetFormulas";
 import { spreadsheetName, summarizeYear } from "../summary";
 import type { EntryRow, EntryWithValues, NewEntry } from "../types";
-import { ledgerAdd, ledgerRemove } from "./store";
 import { moveToFolder } from "./drive";
 
 type OAuth2Client = Auth.OAuth2Client;
@@ -223,7 +222,6 @@ export async function appendEntries(auth: OAuth2Client, spreadsheetId: string, e
       requestBody: { values: list.map(entryCells) },
     });
   }
-  await ledgerAdd(spreadsheetId, entries);
 }
 
 export type RowContext = Awaited<ReturnType<typeof readMonthFull>>;
@@ -257,8 +255,6 @@ export async function updateEntry(
     valueInputOption: "USER_ENTERED",
     requestBody: { values: [entryCells(e)] },
   });
-  await ledgerRemove(spreadsheetId, before);
-  await ledgerAdd(spreadsheetId, [e]);
 }
 
 /** 行をまとめて消す（下の行から）。rows は input の行の位置（No + 1） */
@@ -293,7 +289,6 @@ export async function deleteEntry(auth: OAuth2Client, spreadsheetId: string, mon
   await deleteRows(sheets, spreadsheetId, month, [no + 1]);
   // 関数の No は自動で詰まる。古い形式のときだけ、残りを関数に直す
   if (ctx.legacyNo) await fixNoColumn(sheets, spreadsheetId, month, ctx.count - 1);
-  await ledgerRemove(spreadsheetId, before);
 }
 
 // ---------- 定期の行の探索・削除・書き換え（定期一覧から使う） ----------

@@ -2,11 +2,10 @@ import "server-only";
 import { addDaysIso, fromIso, lastDayOfMonth, todayIso } from "../date";
 import { scheduleLabel, type RecurringItem } from "../recurring";
 import { env } from "./env";
-import { push, yen } from "./line";
+import { push } from "./line";
 import {
   deactivateRecurring,
   getUser,
-  ledgerBetween,
   listAllActiveRecurring,
   listLineUsers,
   listPendingEntries,
@@ -14,7 +13,7 @@ import {
 
 /**
  * 定期通知。Cloud Scheduler（タイムゾーン Asia/Tokyo）から呼ぶ。
- *   weekly         毎週月曜 9:00 先週（月〜日）の支出を勘定科目毎に合計
+ *   weekly         （廃止。残っていても何もしません）
  *   month-end      毎日 15:00   月末の前日だけ、定期の収入・支出の内容（金額なし）を送る
  *   recurring-end  （廃止。残っていても何もしない）
  *   login-reminder 毎日 12:00   共有待ち・未反映の LINE 入力がある人にログインを促す
@@ -27,37 +26,12 @@ export async function runCron(job: CronJob, now = new Date()) {
     case "recurring-end":
       return { sent: 0, skipped: "廃止されました（month-end に統合）" };
     case "weekly":
-      return weekly(now);
+      return { sent: 0, skipped: "廃止されました（支出の金額は Firestore に保存しないため、週間通知は送れません）" };
     case "month-end":
       return monthEndEve(now);
     case "login-reminder":
       return loginReminder();
   }
-}
-
-async function weekly(now: Date) {
-  const to = addDaysIso(todayIso(now), -1);
-  const from = addDaysIso(to, -6);
-  let sent = 0;
-  for (const user of await listLineUsers()) {
-    const rows = await ledgerBetween(user, from, to);
-    const byTitle = new Map<string, number>();
-    for (const r of rows) byTitle.set(r.accountTitle, (byTitle.get(r.accountTitle) ?? 0) + r.expense);
-    const total = [...byTitle.values()].reduce((a, b) => a + b, 0);
-    const lines = [...byTitle.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `・${k}：${yen(v)}`);
-    await push(
-      user.lineUserId!,
-      [
-        `先週（${from.slice(5).replace("-", "/")}〜${to.slice(5).replace("-", "/")}）の支出`,
-        "",
-        ...(lines.length ? lines : ["支出の記録はありません"]),
-        "",
-        `合計：${yen(total)}`,
-      ].join("\n"),
-    );
-    sent++;
-  }
-  return { sent };
 }
 
 /**
