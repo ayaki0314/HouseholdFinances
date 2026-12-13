@@ -2,7 +2,7 @@ import type { MonthSummary } from "./types";
 
 /**
  * スプレッドシートの集計（output / total）の関数と、total の読み取り。
- * 関数は SUM と SUMIF だけ。input は 1 行目がヘッダー、データは 2 行目から（範囲は C2:C のように 2 行目から参照する）。
+ * 関数は SUM と SUMIF だけ。input は 1 行目がヘッダー、データは 2 行目から（範囲は C:C のように列全体で参照する。行挿入で範囲がずれないよう、書き込みは OVERWRITE のみ）。
  */
 export const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
 export const inputSheet = (m: number) => `${m}月_input`;
@@ -41,7 +41,7 @@ export function expenseTitleList(...lists: string[][]): string[] {
 const text = (s: string) => (/^[=+\-@]/.test(s) ? `'${s}` : s);
 
 const sumif = (I: string, titleCell: string, a: string, b: string) =>
-  `=SUMIF(${I}!$F$2:$F,${titleCell},${I}!$${a}$2:$${a})+SUMIF(${I}!$F$2:$F,${titleCell},${I}!$${b}$2:$${b})`;
+  `=SUMIF(${I}!$F:$F,${titleCell},${I}!$${a}:$${a})+SUMIF(${I}!$F:$F,${titleCell},${I}!$${b}:$${b})`;
 
 /** output の支出の科目行（row 行目）：F が科目名、G が月計 */
 function outputExpenseRow(m: number, row: number, title: string): string[] {
@@ -59,12 +59,12 @@ export function outputFormulaRows(m: number, expenseTitles: string[]): string[][
   const rows: string[][] = [
     ["月", `${m}月`],
     [],
-    ["収入（定期）の月計", `=SUM(${I}!C2:C)`],
-    ["収入（臨時）の月計", `=SUM(${I}!B2:B)`],
+    ["収入（定期）の月計", `=SUM(${I}!C:C)`],
+    ["収入（臨時）の月計", `=SUM(${I}!B:B)`],
     ["収入の合計", "=B3+B4"],
     [],
-    ["支出（定期）の月計", `=SUM(${I}!E2:E)`],
-    ["支出の月計", `=SUM(${I}!D2:D)`],
+    ["支出（定期）の月計", `=SUM(${I}!E:E)`],
+    ["支出の月計", `=SUM(${I}!D:D)`],
     ["支出の合計", "=B7+B8"],
     [],
     ["収入（定期も込み）", "勘定科目", "月計", "", "支出（定期も込み）", "勘定科目", "月計"],

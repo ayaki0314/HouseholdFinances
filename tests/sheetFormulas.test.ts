@@ -15,8 +15,8 @@ describe("output / total の関数（SUM と SUMIF だけ）", () => {
   it("複雑な関数を使わず、input は 2 行目から参照する", () => {
     const text = JSON.stringify([outputFormulaRows(3, titles), totalFormulaRows(titles)]);
     for (const f of ["UNIQUE", "FILTER", "SORT", "QUERY", "ARRAYFORMULA", "IFERROR"]) expect(text).not.toContain(f);
-    expect(text).toContain("'3月_input'!C2:C");
-    expect(text).toContain("'3月_input'!$F$2:$F");
+    expect(text).toContain("'3月_input'!C:C");
+    expect(text).toContain("'3月_input'!$F:$F");
     expect(text).not.toMatch(/_input'!\$?[A-H]\$?3[^0-9]/);
   });
 
@@ -25,7 +25,7 @@ describe("output / total の関数（SUM と SUMIF だけ）", () => {
     expect(rows[11][5]).toBe("（一覧にない科目）");
     expect(rows[11][6]).toBe("=B9-SUM(G13:G300)");
     expect(rows[12][5]).toBe("食費");
-    expect(rows[12][6]).toBe("=SUMIF('1月_input'!$F$2:$F,F13,'1月_input'!$D$2:$D)+SUMIF('1月_input'!$F$2:$F,F13,'1月_input'!$E$2:$E)");
+    expect(rows[12][6]).toBe("=SUMIF('1月_input'!$F:$F,F13,'1月_input'!$D:$D)+SUMIF('1月_input'!$F:$F,F13,'1月_input'!$E:$E)");
     expect(rows[14][5]).toBe("交通費");
     expect([rows[12][1], rows[13][1]]).toEqual(["収入", "定期収入"]);
     expect(rows[11][2]).toBe("=B5-SUM(C13:C14)");

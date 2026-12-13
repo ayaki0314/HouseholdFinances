@@ -252,7 +252,7 @@ export async function appendEntries(auth: OAuth2Client, spreadsheetId: string, e
       spreadsheetId,
       range: `'${inputSheet(month)}'!A:H`,
       valueInputOption: "USER_ENTERED",
-      insertDataOption: "INSERT_ROWS",
+      insertDataOption: "OVERWRITE",
       requestBody: { values: list.map(entryCells) },
     });
   }
