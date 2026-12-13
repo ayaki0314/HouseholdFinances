@@ -98,6 +98,13 @@ describe("一括入力・LINE の定期", () => {
     expect(r.errors).toHaveLength(2);
   });
 
+  it("定期の行で項目が足りないときは、普通の支出にせずエラー", () => {
+    const r = parseLineText("3/1\n定期支出、5月、水道光熱費、3000\n定期支出、水道光熱費、3000", opts);
+    expect(r.entries).toEqual([]);
+    expect(r.recurrings).toEqual([]);
+    expect(r.errors).toHaveLength(2);
+  });
+
   it("勘定科目が無い・時期が読めない行はエラー", () => {
     const r = parseLineText("定期支出、12月、ジム、健康費、5000\n定期支出、12月、家賃、家賃、100000、毎週", opts);
     expect(r.recurrings).toEqual([]);

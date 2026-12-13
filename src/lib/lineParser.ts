@@ -153,6 +153,15 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
       continue;
     }
 
+    // 定期の行なのに項目の数が合わないときは、普通の支出として読まずにエラーにする
+    if (fields[0] === "定期支出" || fields[0] === "定期収入") {
+      errors.push({
+        line: rawLine,
+        reason: fields[0] === "定期支出" ? "書き方は「定期支出、終了月、内容、勘定科目、金額」です（内容も必要です）" : "書き方は「定期収入、終了月、内容、金額」です（内容も必要です）",
+      });
+      continue;
+    }
+
     // 支出、内容、勘定科目、金額（「支出」は省略できる）
     if (fields[0] === "支出" && fields.length === 4) fields.shift();
 
