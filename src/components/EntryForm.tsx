@@ -207,7 +207,7 @@ export function RecurringForm({
 }
 
 // ---------- 一括入力 ----------
-function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadsheetId: string }) {
+export function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadsheetId: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

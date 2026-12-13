@@ -6,8 +6,9 @@ import { ApiError, api } from "@/lib/client/api";
 import type { Me } from "@/lib/client/types";
 import { scheduleLabel, type RecurringItem } from "@/lib/recurring";
 import { useAccountTitles } from "./AccountTitlesDialog";
-import { RecurringForm } from "./EntryForm";
+import { BulkForm, RecurringForm } from "./EntryForm";
 import { Footer } from "./Footer";
+import { HomeIcon } from "./HomeIcon";
 import { AmountInput, Err, TitleSelect } from "./formParts";
 import { Modal } from "./Modal";
 import { ScheduleFields, fromSchedule, toSchedule } from "./ScheduleFields";
@@ -23,6 +24,7 @@ export function RecurringView() {
   const [deleting, setDeleting] = useState<RecurringItem | null>(null);
   const [stopping, setStopping] = useState<RecurringItem | null>(null);
   const [adding, setAdding] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,9 +43,7 @@ export function RecurringView() {
     <div className="min-h-dvh pb-28">
       <header className="sticky top-0 z-30 border-b border-black/5 bg-background/80 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          <Link href={id ? `/?id=${encodeURIComponent(id)}` : "/"} className="rounded-full px-2 py-1 text-sm hover:bg-black/5">
-            ‹ HOME
-          </Link>
+          <HomeIcon spreadsheetId={id} />
           <h1 className="font-bold">定期一覧</h1>
         </div>
       </header>
@@ -52,9 +52,14 @@ export function RecurringView() {
         <p className="text-xs text-muted">
           金額は保存していません（スプレッドシートにだけ入っています）。月末の前日 15:00 に、停止していない定期を LINE でお知らせします。「停止」すると、その翌日以降の行をスプレッドシートから消し、一覧には灰色で残ります。灰色の定期の「削除」で完全に消えます。
         </p>
-        <button className="btn-primary w-full" onClick={() => setAdding(true)} disabled={!id}>
-          ＋ 定期を追加
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn-primary" onClick={() => setAdding(true)} disabled={!id}>
+            ＋ 定期を追加
+          </button>
+          <button className="btn-primary" onClick={() => setBulk(true)} disabled={!id}>
+            一括入力
+          </button>
+        </div>
         {!id && <p className="text-xs text-muted">追加するには、HOME のスプレッドシートを選んでから、フッターの「定期一覧」を開いてください。</p>}
         {notice && <p className="rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
         {error && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
@@ -116,6 +121,19 @@ export function RecurringView() {
         }}
       />
       {id && <AddDialog open={adding} spreadsheetId={id} onClose={() => setAdding(false)} onSaved={(msg) => { setNotice(msg); load(); }} />}
+      {id && (
+        <Modal open={bulk} onClose={() => setBulk(false)} title="一括入力">
+          <BulkForm
+            key={String(bulk)}
+            spreadsheetId={id}
+            onSaved={(m) => {
+              if (m) setNotice(m);
+              load();
+            }}
+            onClose={() => setBulk(false)}
+          />
+        </Modal>
+      )}
       <DeleteDialog
         item={deleting}
         onClose={() => setDeleting(null)}

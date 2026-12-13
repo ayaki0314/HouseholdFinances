@@ -1,6 +1,5 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api, yen } from "@/lib/client/api";
@@ -8,6 +7,7 @@ import type { EntryWithValues, Me, YearData } from "@/lib/client/types";
 import { useAccountTitles } from "./AccountTitlesDialog";
 import { EntryForm } from "./EntryForm";
 import { Footer } from "./Footer";
+import { HomeIcon } from "./HomeIcon";
 
 /** 収支入力画面：① 月毎の一覧 → ② 月を選ぶと日別の詳細。行を選ぶと編集・削除、＋で追加 */
 export function EntriesView() {
@@ -67,14 +67,11 @@ export function EntriesView() {
     <div className="min-h-dvh pb-28">
       <header className="sticky top-0 z-30 border-b border-black/5 bg-background/80 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          {month ? (
+          <HomeIcon spreadsheetId={params?.id} />
+          {month && (
             <button className="rounded-full px-2 py-1 text-sm hover:bg-black/5" onClick={() => selectMonth(null)}>
               ‹ 月一覧
             </button>
-          ) : (
-            <Link href={`/?id=${params?.id ?? ""}`} className="rounded-full px-2 py-1 text-sm hover:bg-black/5">
-              ‹ HOME
-            </Link>
           )}
           <h1 className="font-bold">
             {year}年{month ? ` ${month}月` : ""} の収支

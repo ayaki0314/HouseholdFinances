@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, yen } from "@/lib/client/api";
 import type { HomeState, Me, SheetFile, YearData } from "@/lib/client/types";
 import { MonthlyBars, TitleDonut } from "./Charts";
+import { HomeIcon } from "./HomeIcon";
 import { Footer } from "./Footer";
 import { Modal } from "./Modal";
 
@@ -51,8 +52,7 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
     <div className="min-h-dvh pb-28">
       <header className="sticky top-0 z-30 border-b border-black/5 bg-background/80 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/icon.png" alt="HouseholdFinances" width={32} height={32} className="h-8 w-8" />
+          <HomeIcon spreadsheetId={file?.id} />
           <select
             className="min-w-0 max-w-[60%] truncate rounded-full border border-black/10 bg-white px-4 py-1.5 text-sm font-bold shadow-sm"
             value={file?.id ?? ""}
