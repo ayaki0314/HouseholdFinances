@@ -270,6 +270,41 @@ export async function deactivateRecurring(ids: string[]) {
   await batch.commit();
 }
 
+/** 自分の定期を、形が古いものも含めて全部（ログイン時の整理用） */
+export async function listRawRecurring(email: string) {
+  const q = await db().collection(COL.recurringExpenses).where("email", "==", emailKey(email)).get();
+  return q.docs.map((d) => ({ id: d.id, ...(d.data() as Partial<RecurringItem>) }));
+}
+
+export async function deleteRecurringByIds(ids: string[]) {
+  for (let i = 0; i < ids.length; i += 400) {
+    const batch = db().batch();
+    ids.slice(i, i + 400).forEach((id) => batch.delete(db().collection(COL.recurringExpenses).doc(id)));
+    await batch.commit();
+  }
+}
+
+/**
+ * スプレッドシートを削除したときの、Firestore の後始末。
+ * 定期は、そのシートに入れた全ユーザーぶんを消す。持ち主が削除するときだけ、シート別の勘定科目と共有待ちも消す。
+ */
+export async function deleteSheetData(spreadsheetId: string, opts: { onlyEmail?: string; ownerDeleting: boolean }) {
+  const recurring = await db().collection(COL.recurringExpenses).where("spreadsheetId", "==", spreadsheetId).get();
+  const mine = recurring.docs.filter((d) => !opts.onlyEmail || d.get("email") === emailKey(opts.onlyEmail));
+  await deleteRecurringByIds(mine.map((d) => d.id));
+  if (!opts.ownerDeleting) return;
+  const [titles, shares] = await Promise.all([
+    db().collection(COL.spreadsheetAccountTitles).where("spreadsheetId", "==", spreadsheetId).get(),
+    db().collection(COL.pendingShares).where("spreadsheetId", "==", spreadsheetId).get(),
+  ]);
+  const refs = [...titles.docs, ...shares.docs].map((d) => d.ref);
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = db().batch();
+    refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+    await batch.commit();
+  }
+}
+
 /** 自分の定期を 1 件取り出す */
 export async function getRecurring(email: string, id: string): Promise<RecurringItem> {
   const snap = await db().collection(COL.recurringExpenses).doc(id).get();

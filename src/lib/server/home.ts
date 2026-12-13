@@ -1,14 +1,17 @@
 import "server-only";
 import type { Auth } from "googleapis";
 import { nowJst } from "../date";
+import { expenseTitleList } from "../sheetFormulas";
 import { allowedTitles, pickFileForYear } from "../summary";
 import type { SheetFile } from "../types";
-import { ensureFolder, importSharedSpreadsheet, listYearFiles } from "./drive";
+import { ensureFolder, findMissingFileIds, importSharedSpreadsheet, listYearFiles } from "./drive";
 import type { Session } from "./session";
 import { addRecurringToSheet } from "./recurringService";
 import { appendEntries, createYearSpreadsheet } from "./sheets";
 import {
   completePendingShares,
+  deleteRecurringByIds,
+  listRawRecurring,
   addSheetTitles,
   getAccountTitles,
   getUser,
@@ -54,10 +57,12 @@ export async function prepareHome(session: Session, auth: Auth.OAuth2Client): Pr
     else if (done.length) await completePendingShares(session.email, done).then(() => upsertUser(session.email, { sharePending: true }));
   }
 
+  await removeOrphanRecurring(session.email, auth);
+
   let files = await listYearFiles(auth, folderId);
   const thisYear = nowJst().year;
   if (!files.length) {
-    const created = await createYearSpreadsheet(auth, folderId, thisYear, session.name);
+    const created = await createYearSpreadsheet(auth, folderId, thisYear, session.name, await newSheetTitles(session.email));
     await inheritUserTitles(session.email, created.id);
     files = [{ id: created.id, name: created.name, year: thisYear, modifiedTime: new Date().toISOString(), shared: false }];
   }
@@ -75,12 +80,32 @@ export async function prepareHome(session: Session, auth: Auth.OAuth2Client): Pr
   return { files, selected, importedShares, appliedLineEntries };
 }
 
+/**
+ * ログインのたびに、定期に保存しているスプレッドシート ID が、ドライブに今もあるか確かめる。
+ * ドライブにない（削除した・ゴミ箱にある）スプレッドシートの定期は、Firestore から削除する。
+ * ID を保存していない古い定期も削除する。
+ */
+async function removeOrphanRecurring(email: string, auth: Auth.OAuth2Client) {
+  const items = await listRawRecurring(email);
+  const noId = items.filter((r) => !r.spreadsheetId || !r.schedule).map((r) => r.id);
+  const ids = [...new Set(items.map((r) => r.spreadsheetId).filter((x): x is string => Boolean(x)))];
+  const missing = new Set(await findMissingFileIds(auth, ids));
+  const gone = items.filter((r) => r.spreadsheetId && missing.has(r.spreadsheetId)).map((r) => r.id);
+  await deleteRecurringByIds([...new Set([...noId, ...gone])]);
+}
+
+/** 新しい家計簿の output に並べる支出の勘定科目：共通＋自分の個別（個別はスプレッドシート別にも引き継ぐ） */
+async function newSheetTitles(email: string) {
+  const t = await getAccountTitles(email);
+  return expenseTitleList(t.common, t.user.map((u) => u.name));
+}
+
 /** 自分の家計簿を優先（共有されたものしか無ければそれ）。その年が無ければ作る */
 async function targetFor(session: Session, auth: Auth.OAuth2Client, folderId: string, files: SheetFile[], year: number) {
   const candidates = files.filter((f) => f.year === year);
   let target = candidates.find((f) => !f.shared) ?? candidates[0];
   if (!target) {
-    const created = await createYearSpreadsheet(auth, folderId, year, session.name);
+    const created = await createYearSpreadsheet(auth, folderId, year, session.name, await newSheetTitles(session.email));
     await inheritUserTitles(session.email, created.id);
     target = { id: created.id, name: created.name, year, modifiedTime: new Date().toISOString(), shared: false };
     files.push(target);

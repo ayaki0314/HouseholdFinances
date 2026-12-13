@@ -101,7 +101,7 @@ export function AccountTitlesDialog({ open, onClose, spreadsheetId }: { open: bo
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          run(() => api("/api/account-titles", { method: "POST", body: { name } })).then(() => setName(""));
+          run(() => api("/api/account-titles", { method: "POST", body: { name, spreadsheetId } })).then(() => setName(""));
         }}
       >
         <input className="input" placeholder="例：ジム代" value={name} onChange={(e) => setName(e.target.value)} aria-label="追加する勘定科目" />

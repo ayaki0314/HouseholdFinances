@@ -5,6 +5,7 @@ import { ApiError, api, yen } from "@/lib/client/api";
 import type { HomeState, Me, SheetFile, YearData } from "@/lib/client/types";
 import { MonthlyBars, TitleDonut } from "./Charts";
 import { Footer } from "./Footer";
+import { Modal } from "./Modal";
 
 export function Dashboard({ me, initialId }: { me: Me; initialId: string | null }) {
   const [home, setHome] = useState<HomeState | null>(null);
@@ -13,6 +14,8 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [openMonth, setOpenMonth] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) window.location.replace("/");
@@ -63,6 +66,14 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
               </option>
             ))}
           </select>
+          <button
+            className="shrink-0 rounded-full border border-black/10 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 shadow-sm hover:bg-red-50 disabled:opacity-50"
+            onClick={() => setConfirmDelete(true)}
+            disabled={!file}
+            aria-label="このスプレッドシートを削除"
+          >
+            削除
+          </button>
           <span className="ml-auto truncate text-xs text-muted">{me.name}</span>
           {me.picture && (
             // eslint-disable-next-line @next/next/no-img-element
@@ -173,6 +184,48 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
           </motion.div>
         )}
       </main>
+
+      <Modal open={confirmDelete} onClose={() => !deleting && setConfirmDelete(false)} title="スプレッドシートを削除">
+        {file && (
+          <div className="space-y-3 text-sm">
+            <p>
+              「<b>{file.name}</b>」を削除します。
+            </p>
+            {file.shared ? (
+              <p className="text-xs text-muted">共有されたスプレッドシートなので、自分のフォルダから外すだけです。持ち主のファイルは消えません。このスプレッドシートの自分の定期は削除されます。</p>
+            ) : (
+              <ul className="list-disc space-y-1 pl-5 text-xs text-muted">
+                <li>共有している場合は、共有を解除します。</li>
+                <li>ドライブのゴミ箱に入ります。同じフォルダに復元すると、新しいスプレッドシートとして読み込まれます。</li>
+                <li>このスプレッドシートの定期の設定と、スプレッドシート別の勘定科目を削除します（復元しても戻りません）。</li>
+              </ul>
+            )}
+            <div className="flex gap-2">
+              <button className="btn-ghost flex-1" onClick={() => setConfirmDelete(false)} disabled={deleting}>
+                やめる
+              </button>
+              <button
+                className="btn-primary flex-1 !bg-red-600"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  try {
+                    await api(`/api/sheets/${file.id}`, { method: "DELETE" });
+                    // 開き直して、残りのスプレッドシート（1 枚も無ければ新しい空の家計簿）を表示する
+                    window.location.replace("/");
+                  } catch (e) {
+                    setDeleting(false);
+                    setConfirmDelete(false);
+                    fail(e);
+                  }
+                }}
+              >
+                {deleting ? "削除中…" : "削除する"}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Footer year={file?.year} spreadsheetId={file?.id} spreadsheetName={file?.name} lineLinked={me.lineLinked} />
     </div>

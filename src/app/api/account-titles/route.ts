@@ -3,6 +3,7 @@ import { allowedTitles } from "@/lib/summary";
 import { BadRequest, handleWithValidation, json } from "@/lib/server/http";
 import { requireGoogle } from "@/lib/server/google";
 import {
+  addSheetTitles,
   addUserAccountTitle,
   deleteUserAccountTitle,
   getAccountTitles,
@@ -32,9 +33,14 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   return handleWithValidation(async () => {
     const { session } = await requireGoogle();
-    const name = nameOf(await req.json());
+    const body = await req.json();
+    const name = nameOf(body);
     if (titleSet(await getAccountTitles(session.email)).has(name)) throw new BadRequest("同じ勘定科目があります");
-    return json({ id: await addUserAccountTitle(session.email, name) });
+    const id = await addUserAccountTitle(session.email, name);
+    // スプレッドシートを選んでいるときは、そのスプレッドシート別の勘定科目にも追加する（output の行は、次に開いたときに足される）
+    const spreadsheetId = String(body.spreadsheetId ?? "");
+    if (spreadsheetId) await addSheetTitles(spreadsheetId, [name]);
+    return json({ id });
   });
 }
 

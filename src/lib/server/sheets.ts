@@ -1,7 +1,17 @@
 import "server-only";
 import { google, type Auth, type sheets_v4 } from "googleapis";
 import { amountValue, safeText } from "../amount";
-import { MONTHS, TOTAL_SHEET, inputSheet, outputFormulaRows, outputSheet, parseTotal, totalFormulaRows } from "../sheetFormulas";
+import {
+  MONTHS,
+  TOTAL_SHEET,
+  inputSheet,
+  outputAppendWrites,
+  outputFormulaRows,
+  outputSheet,
+  parseTotal,
+  totalAppendWrites,
+  totalFormulaRows,
+} from "../sheetFormulas";
 import { spreadsheetName, summarizeYear } from "../summary";
 import type { EntryRow, EntryWithValues, NewEntry } from "../types";
 import { moveToFolder } from "./drive";
@@ -25,15 +35,15 @@ async function clearAggregateSheets(sheets: sheets_v4.Sheets, spreadsheetId: str
   });
 }
 
-function outputWrites() {
+function outputWrites(expenseTitles: string[]) {
   return [
-    ...MONTHS.map((m) => ({ range: `'${outputSheet(m)}'!A1`, values: outputFormulaRows(m) })),
-    { range: `'${TOTAL_SHEET}'!A1`, values: totalFormulaRows() },
+    ...MONTHS.map((m) => ({ range: `'${outputSheet(m)}'!A1`, values: outputFormulaRows(m, expenseTitles) })),
+    { range: `'${TOTAL_SHEET}'!A1`, values: totalFormulaRows(expenseTitles) },
   ];
 }
 
 /** 新しい年のスプレッドシートを作り、HouseholdFinances フォルダに入れる */
-export async function createYearSpreadsheet(auth: OAuth2Client, folderId: string, year: number, userName: string) {
+export async function createYearSpreadsheet(auth: OAuth2Client, folderId: string, year: number, userName: string, expenseTitles: string[]) {
   const sheets = api(auth);
   const res = await sheets.spreadsheets.create({
     requestBody: {
@@ -50,7 +60,7 @@ export async function createYearSpreadsheet(auth: OAuth2Client, folderId: string
     spreadsheetId: id,
     requestBody: {
       valueInputOption: "USER_ENTERED",
-      data: [...MONTHS.map((m) => ({ range: `'${inputSheet(m)}'!A1:H1`, values: [INPUT_HEADER] })), ...outputWrites()],
+      data: [...MONTHS.map((m) => ({ range: `'${inputSheet(m)}'!A1:H1`, values: [INPUT_HEADER] })), ...outputWrites(expenseTitles)],
     },
   });
   await moveToFolder(auth, id, folderId);
@@ -175,7 +185,7 @@ export async function readMonth(auth: OAuth2Client, spreadsheetId: string, month
 }
 
 // ---------- 集計（HOME・収支入力の月一覧）：total シートを 1 回読むだけ ----------
-const TOTAL_RANGE = `'${TOTAL_SHEET}'!A1:O1000`;
+const TOTAL_RANGE = `'${TOTAL_SHEET}'!A1:V400`;
 
 async function readTotal(sheets: sheets_v4.Sheets, spreadsheetId: string) {
   const res = await sheets.spreadsheets.values.get({ spreadsheetId, range: TOTAL_RANGE, valueRenderOption: "UNFORMATTED_VALUE" });
@@ -185,11 +195,13 @@ async function readTotal(sheets: sheets_v4.Sheets, spreadsheetId: string) {
 export class TotalSheetError extends Error {}
 
 /**
- * 1 年分の月別集計。total シート（各月の output を関数で 1 枚にまとめたもの）を 1 回の読み取りで読む。
- * 関数版になっていない古い家計簿（total が無い・目印が違う）や、関数が動いていないときは、
- * 集計用のシートを消して作り直す（1 回だけ）。それでも直らなければ、input を全部読む代わりに、原因のセルを示すエラーにする。
+ * 1 年分の月別集計。total シート（各月の output を参照して 1 枚にまとめたもの）を 1 回の読み取りで読む。
+ * - 最新の形になっていない家計簿（total が無い・目印が違う）や、関数が動いていないときは、
+ *   集計用のシートを消して作り直す（1 回だけ）。それでも直らなければ、原因のセルを示すエラーにする。
+ * - expectedTitles（共通＋スプレッドシート別の支出の勘定科目）のうち、output にまだ無いものは、下に行を足す。
+ *   足りないかどうかは、いま読んだ total の内容と比べるだけなので、追加の読み取りはない。
  */
-export async function readYearSummaries(auth: OAuth2Client, spreadsheetId: string) {
+export async function readYearSummaries(auth: OAuth2Client, spreadsheetId: string, expectedTitles: string[]) {
   const sheets = api(auth);
   let read: Awaited<ReturnType<typeof readTotal>>;
   try {
@@ -197,15 +209,27 @@ export async function readYearSummaries(auth: OAuth2Client, spreadsheetId: strin
   } catch {
     read = { ok: false, reason: "stale", detail: "total シートがありません" }; // シートが無いと範囲が読めない
   }
-  // 関数版でない（stale）か、科目別が空など関数が動いていない（broken）ときは、1 回だけ作り直す
   if (!read.ok) {
     await ensureMonthSheets(sheets, spreadsheetId);
     await clearAggregateSheets(sheets, spreadsheetId);
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId,
-      requestBody: { valueInputOption: "USER_ENTERED", data: outputWrites() },
+      requestBody: { valueInputOption: "USER_ENTERED", data: outputWrites(expectedTitles) },
     });
     read = await readTotal(sheets, spreadsheetId);
+  } else {
+    const known = read.expenseTitles;
+    const missing = expectedTitles.filter((t) => !known.includes(t));
+    if (missing.length) {
+      await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          valueInputOption: "USER_ENTERED",
+          data: [...outputAppendWrites(missing, known.length), ...totalAppendWrites(missing, known.length)],
+        },
+      });
+      read = await readTotal(sheets, spreadsheetId);
+    }
   }
   if (!read.ok) throw new TotalSheetError(`集計シートが計算できていません：${read.detail}`);
   return { summaries: read.summaries, total: summarizeYear(read.summaries) };

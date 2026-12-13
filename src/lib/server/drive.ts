@@ -206,3 +206,46 @@ export async function removePermission(auth: OAuth2Client, fileId: string, permi
 export async function renameFile(auth: OAuth2Client, fileId: string, name: string) {
   await driveApi(auth).files.update({ fileId, requestBody: { name }, fields: "id" });
 }
+
+/**
+ * 指定した ID のファイルが、ドライブにまだあるか調べる。
+ * 「見つからない（404）」か「ゴミ箱にある」とはっきり分かった ID だけを返す。通信エラーなどでは返さない。
+ */
+export async function findMissingFileIds(auth: OAuth2Client, ids: string[]): Promise<string[]> {
+  const drive = driveApi(auth);
+  const missing: string[] = [];
+  for (const fileId of ids) {
+    try {
+      const f = await drive.files.get({ fileId, fields: "id,trashed" });
+      if (f.data.trashed) missing.push(fileId);
+    } catch (e) {
+      const code = (e as { code?: number; status?: number }).code ?? (e as { status?: number }).status;
+      if (code === 404) missing.push(fileId);
+    }
+  }
+  return missing;
+}
+
+/** 持ち主のスプレッドシートをゴミ箱に入れる（ドライブのゴミ箱から復元できる） */
+export async function trashFile(auth: OAuth2Client, fileId: string) {
+  await driveApi(auth).files.update({ fileId, requestBody: { trashed: true }, fields: "id" });
+}
+
+/**
+ * 共有されたスプレッドシートを、自分のフォルダから外す（持ち主のファイルは消えない）。
+ * フォルダに入れていたショートカットは削除し、ファイル自体を追加していた場合は、そのフォルダだけ外す。
+ */
+export async function removeFromMyFolder(auth: OAuth2Client, folderId: string, fileId: string) {
+  const drive = driveApi(auth);
+  const shortcuts = await drive.files.list({
+    q: `'${folderId}' in parents and mimeType = '${SHORTCUT_MIME}' and trashed = false`,
+    fields: "files(id,shortcutDetails)",
+  });
+  for (const f of shortcuts.data.files ?? []) {
+    if (f.shortcutDetails?.targetId === fileId && f.id) await drive.files.delete({ fileId: f.id });
+  }
+  const file = await drive.files.get({ fileId, fields: "parents" });
+  if (file.data.parents?.includes(folderId)) {
+    await drive.files.update({ fileId, removeParents: folderId, fields: "id" });
+  }
+}
