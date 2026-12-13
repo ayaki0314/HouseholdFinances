@@ -17,6 +17,14 @@ function api(auth: OAuth2Client) {
   return google.sheets({ version: "v4", auth });
 }
 
+/** 関数の広がる先に古い値が残っていると展開できない（#REF!）ので、集計用のシートは先に全部消す */
+async function clearAggregateSheets(sheets: sheets_v4.Sheets, spreadsheetId: string) {
+  await sheets.spreadsheets.values.batchClear({
+    spreadsheetId,
+    requestBody: { ranges: [...MONTHS.map((m) => `'${outputSheet(m)}'!A1:Z1000`), `'${TOTAL_SHEET}'!A1:Z1000`] },
+  });
+}
+
 function outputWrites() {
   return [
     ...MONTHS.map((m) => ({ range: `'${outputSheet(m)}'!A1`, values: outputFormulaRows(m) })),
@@ -178,8 +186,8 @@ export class TotalSheetError extends Error {}
 
 /**
  * 1 年分の月別集計。total シート（各月の output を関数で 1 枚にまとめたもの）を 1 回の読み取りで読む。
- * 関数版になっていない古い家計簿（total が無い・目印が違う）は、ここで 1 回だけ作り直す。
- * 関数が動いていないときは、input を全部読む代わりに、原因のセルを示すエラーにする。
+ * 関数版になっていない古い家計簿（total が無い・目印が違う）や、関数が動いていないときは、
+ * 集計用のシートを消して作り直す（1 回だけ）。それでも直らなければ、input を全部読む代わりに、原因のセルを示すエラーにする。
  */
 export async function readYearSummaries(auth: OAuth2Client, spreadsheetId: string) {
   const sheets = api(auth);
@@ -189,8 +197,10 @@ export async function readYearSummaries(auth: OAuth2Client, spreadsheetId: strin
   } catch {
     read = { ok: false, reason: "stale", detail: "total シートがありません" }; // シートが無いと範囲が読めない
   }
-  if (!read.ok && read.reason === "stale") {
+  // 関数版でない（stale）か、科目別が空など関数が動いていない（broken）ときは、1 回だけ作り直す
+  if (!read.ok) {
     await ensureMonthSheets(sheets, spreadsheetId);
+    await clearAggregateSheets(sheets, spreadsheetId);
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId,
       requestBody: { valueInputOption: "USER_ENTERED", data: outputWrites() },
