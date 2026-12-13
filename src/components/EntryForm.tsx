@@ -5,7 +5,7 @@ import type { EntryWithValues } from "@/lib/client/types";
 import Link from "next/link";
 import { AmountInput, DateInput, Err, Seg, TitleSelect } from "./formParts";
 import { Modal } from "./Modal";
-import { ScheduleFields, defaultScheduleForm, toSchedule } from "./ScheduleFields";
+import { ScheduleFields, defaultScheduleForm, previewDates, previewText, toSchedule } from "./ScheduleFields";
 
 const AMOUNT_FIELDS = [
   ["expense", "支出"],
@@ -21,7 +21,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 interface Props {
   open: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (notice?: string) => void;
   spreadsheetId: string;
   year: number;
   month: number;
@@ -78,7 +78,7 @@ function AddBody({ onClose, onSaved, spreadsheetId, year, month, titles }: Props
       {mode === "bulk" ? (
         <BulkForm spreadsheetId={spreadsheetId} onSaved={onSaved} onClose={onClose} />
       ) : mode === "recurring" ? (
-        <RecurringForm spreadsheetId={spreadsheetId} year={year} month={month} titles={titles} onSaved={onSaved} onClose={onClose} />
+        <RecurringForm spreadsheetId={spreadsheetId} year={year} titles={titles} onSaved={onSaved} onClose={onClose} />
       ) : (
         <SimpleForm key={mode} mode={mode} spreadsheetId={spreadsheetId} year={year} month={month} titles={titles} onSaved={onSaved} onClose={onClose} />
       )}
@@ -86,7 +86,7 @@ function AddBody({ onClose, onSaved, spreadsheetId, year, month, titles }: Props
   );
 }
 
-type Done = { onSaved: () => void; onClose: () => void };
+type Done = { onSaved: (notice?: string) => void; onClose: () => void };
 
 /** 支出・収入：収入は勘定科目なし（内容と金額だけ） */
 function SimpleForm({
@@ -148,13 +148,12 @@ function SimpleForm({
 function RecurringForm({
   spreadsheetId,
   year,
-  month,
   titles,
   onSaved,
   onClose,
-}: Done & { spreadsheetId: string; year: number; month: number; titles: string[] }) {
+}: Done & { spreadsheetId: string; year: number; titles: string[] }) {
   const [kind, setKind] = useState<"expense" | "income">("expense");
-  const [schedule, setSchedule] = useState(() => defaultScheduleForm(defaultDate(year, month), year));
+  const [schedule, setSchedule] = useState(() => defaultScheduleForm(`${year}-01-01`, year));
   const [accountTitle, setAccountTitle] = useState(titles[0] ?? "");
   const [content, setContent] = useState("");
   const [amount, setAmount] = useState("");
@@ -166,14 +165,14 @@ function RecurringForm({
     setBusy(true);
     setError(null);
     try {
-      await api(`/api/sheets/${spreadsheetId}/entries`, {
+      const r = await api<{ added: number; first: string; last: string }>(`/api/sheets/${spreadsheetId}/entries`, {
         method: "POST",
         body: {
           mode: "recurring",
           recurring: { kind, content, accountTitle: kind === "expense" ? accountTitle : undefined, amount: amount.trim(), schedule: toSchedule(schedule) },
         },
       });
-      onSaved();
+      onSaved(`定期「${content}」を登録し、${r.added}件を入れました（${r.first.slice(5).replace("-", "/")}〜${r.last.slice(5).replace("-", "/")}）。`);
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -181,6 +180,8 @@ function RecurringForm({
       setBusy(false);
     }
   }
+
+  const dates = previewDates(schedule, year);
 
   return (
     <form onSubmit={save} className="space-y-3">
@@ -192,12 +193,13 @@ function RecurringForm({
       </label>
       <AmountInput value={amount} onChange={setAmount} />
       <ScheduleFields value={schedule} onChange={setSchedule} year={year} />
+      <p className={`rounded-xl p-2 text-xs ${dates && dates.length ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{previewText(dates, year)}</p>
       <p className="text-[11px] text-muted">
         {kind === "income" ? "「収入（定期）」" : "「支出（定期）」"}に、{year}年の範囲で終了の月まで金額つきで入ります。 Firestore には内容と時期だけを保存し、金額は保存しません。通知にも金額は出ません。
         登録した定期の確認・編集・削除は <Link href="/recurring" className="underline">定期一覧</Link> から。
       </p>
       <Err text={error} />
-      <button className="btn-primary w-full" disabled={busy || (schedule.cycle === "monthly" && !schedule.timings.length)}>
+      <button className="btn-primary w-full" disabled={busy || !dates?.length}>
         {busy ? "保存中…" : "定期を登録して入れる"}
       </button>
     </form>
@@ -220,7 +222,7 @@ function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadsheetId: s
         method: "POST",
         body: { mode: "bulk", text },
       });
-      if (r.added) onSaved();
+      if (r.added) onSaved(`${r.added}件を入れました。`);
       if (!r.errors.length) onClose();
       else setResult(r);
     } catch (err) {
@@ -249,7 +251,7 @@ function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadsheetId: s
 定期支出、内容、勘定科目、金額
 定期収入、内容、金額
 うち、内容、勘定科目、金額        ← 直前の支出から差し引く`}</pre>
-        定期は、その日付から毎月・月末に、その年の12月まで入ります（末尾に「月初」「月中」も書けます）。細かい変更は定期一覧で。
+        定期は、直前の日付の行（例：1/1）から毎月・月末に、その年の12月まで入ります。日付の行がなければ今日からです。末尾に「月初」「月中」も書けます。細かい変更は定期一覧で。
       </details>
       <Err text={error} />
       {result && (

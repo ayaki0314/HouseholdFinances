@@ -24,6 +24,7 @@ export function EntriesView() {
   const [editing, setEditing] = useState<EntryWithValues | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const { all: titles, reload: reloadTitles } = useAccountTitles(Boolean(me?.loggedIn), id ?? undefined);
 
   useEffect(() => {
@@ -93,6 +94,7 @@ export function EntriesView() {
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
+        {notice && <p className="mb-3 rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
         {error && <p className="mb-3 rounded-2xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {!data || (month && !rows) ? (
           <div className="card h-96 animate-pulse" aria-label="読み込み中" />
@@ -121,7 +123,8 @@ export function EntriesView() {
         <EntryForm
           open={formOpen}
           onClose={() => setFormOpen(false)}
-          onSaved={() => {
+          onSaved={(msg) => {
+            if (msg) setNotice(msg);
             load();
             loadRows();
             reloadTitles();

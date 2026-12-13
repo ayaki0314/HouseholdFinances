@@ -1,54 +1,28 @@
 import "server-only";
 import { google, type Auth, type sheets_v4 } from "googleapis";
 import { amountValue, safeText } from "../amount";
-import { spreadsheetName, summarizeMonth, summarizeYear } from "../summary";
-import type { EntryRow, EntryWithValues, MonthSummary, NewEntry } from "../types";
+import { MONTHS, TOTAL_SHEET, inputSheet, outputFormulaRows, outputSheet, parseTotal, totalFormulaRows } from "../sheetFormulas";
+import { spreadsheetName, summarizeYear } from "../summary";
+import type { EntryRow, EntryWithValues, NewEntry } from "../types";
 import { ledgerAdd, ledgerRemove } from "./store";
 import { moveToFolder } from "./drive";
 
 type OAuth2Client = Auth.OAuth2Client;
 
 export const INPUT_HEADER = ["No", "収入（臨時）", "収入（定期）", "支出", "支出（定期）", "勘定科目", "内容", "日付"];
-export const inputSheet = (m: number) => `${m}月_input`;
-export const outputSheet = (m: number) => `${m}月_output`;
 /** No の列は「行番号 − 1」の関数にする（行を消しても自動で詰まり、アプリが振り直さなくてよい） */
 export const NO_FORMULA = "=ROW()-1";
-/** output シートが関数版になっていることの目印（D1） */
-const OUTPUT_VERSION = "v2";
-const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
+
 
 function api(auth: OAuth2Client) {
   return google.sheets({ version: "v4", auth });
 }
 
-/**
- * output シートの中身。値ではなく関数にして、input を変えても自動で集計される（アプリは書き直さない）。
- *   B3〜B9   : 月計と合計
- *   A11:C…   : 収入（定期も込み）の勘定科目別（QUERY が B12 から下へ広がる）
- *   E11:G…   : 支出（定期も込み）の勘定科目別（QUERY が F12 から下へ広がる）
- */
-function outputFormulaRows(m: number): string[][] {
-  const I = `'${inputSheet(m)}'`;
-  const byTitle = (sum: string) =>
-    `=IFERROR(QUERY({ARRAYFORMULA(IF(${I}!F2:F="","未分類",${I}!F2:F)),ARRAYFORMULA(${sum})},"select Col1, sum(Col2) where Col2 <> 0 group by Col1 order by sum(Col2) desc label sum(Col2) ''",0),"")`;
-  return [
-    ["月", `${m}月`, "", OUTPUT_VERSION],
-    [],
-    ["収入（定期）の月計", `=SUM(${I}!C2:C)`],
-    ["収入（臨時）の月計", `=SUM(${I}!B2:B)`],
-    ["収入の合計", "=B3+B4"],
-    [],
-    ["支出（定期）の月計", `=SUM(${I}!E2:E)`],
-    ["支出の月計", `=SUM(${I}!D2:D)`],
-    ["支出の合計", "=B7+B8"],
-    [],
-    ["収入（定期も込み）", "勘定科目", "月計", "", "支出（定期も込み）", "勘定科目", "月計"],
-    ["", byTitle(`${I}!B2:B+${I}!C2:C`), "", "", "", byTitle(`${I}!D2:D+${I}!E2:E`)],
-  ];
-}
-
 function outputWrites() {
-  return MONTHS.map((m) => ({ range: `'${outputSheet(m)}'!A1`, values: outputFormulaRows(m) }));
+  return [
+    ...MONTHS.map((m) => ({ range: `'${outputSheet(m)}'!A1`, values: outputFormulaRows(m) })),
+    { range: `'${TOTAL_SHEET}'!A1`, values: totalFormulaRows() },
+  ];
 }
 
 /** 新しい年のスプレッドシートを作り、HouseholdFinances フォルダに入れる */
@@ -60,7 +34,7 @@ export async function createYearSpreadsheet(auth: OAuth2Client, folderId: string
       sheets: MONTHS.flatMap((m) => [
         { properties: { title: inputSheet(m), gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: outputSheet(m) } },
-      ]),
+      ]).concat([{ properties: { title: TOTAL_SHEET } }]),
     },
     fields: "spreadsheetId,properties.title",
   });
@@ -84,7 +58,7 @@ const SHEET_ID_TTL_MS = 10 * 60_000;
 async function ensureMonthSheets(sheets: sheets_v4.Sheets, spreadsheetId: string) {
   const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties(sheetId,title)" });
   const titles = new Map((meta.data.sheets ?? []).map((s) => [s.properties!.title!, s.properties!.sheetId!]));
-  const missing = MONTHS.flatMap((m) => [inputSheet(m), outputSheet(m)]).filter((t) => !titles.has(t));
+  const missing = [...MONTHS.flatMap((m) => [inputSheet(m), outputSheet(m)]), TOTAL_SHEET].filter((t) => !titles.has(t));
   if (missing.length) {
     const r = await sheets.spreadsheets.batchUpdate({
       spreadsheetId,
@@ -193,91 +167,39 @@ export async function readMonth(auth: OAuth2Client, spreadsheetId: string, month
   return (await readMonthFull(auth, spreadsheetId, month)).rows;
 }
 
-/** 1 年分の input を全部読む（output が読めないときの最後の手段） */
-export async function readYear(auth: OAuth2Client, spreadsheetId: string) {
-  const sheets = api(auth);
-  await ensureMonthSheets(sheets, spreadsheetId);
-  const all = await readRanges(sheets, spreadsheetId, MONTHS);
-  return Object.fromEntries(MONTHS.map((m) => [m, all[m].rows])) as Record<number, EntryWithValues[]>;
+// ---------- 集計（HOME・収支入力の月一覧）：total シートを 1 回読むだけ ----------
+const TOTAL_RANGE = `'${TOTAL_SHEET}'!A1:O1000`;
+
+async function readTotal(sheets: sheets_v4.Sheets, spreadsheetId: string) {
+  const res = await sheets.spreadsheets.values.get({ spreadsheetId, range: TOTAL_RANGE, valueRenderOption: "UNFORMATTED_VALUE" });
+  return parseTotal(res.data.values as unknown[][] | undefined);
 }
 
-// ---------- 集計（HOME）：output シートを読むだけ ----------
-const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-
-/** output の読み取り結果。stale: 関数版になっていない／読めない → 書き直す。suspect: 合計はあるのに科目別が空 → 関数が動いていない疑い */
-type OutputRead = { list: MonthSummary[] | null; stale: boolean; suspect: boolean };
-
-function parseOutput(month: number, grid: unknown[][] | undefined): { summary: MonthSummary | null; suspect: boolean } {
-  const g = grid ?? [];
-  const cell = (r: number, c: number) => g[r - 1]?.[c - 1];
-  if (cell(1, 4) !== OUTPUT_VERSION) return { summary: null, suspect: false };
-  const nums = [3, 4, 5, 7, 8, 9].map((r) => cell(r, 2));
-  if (!nums.every(isNum)) return { summary: null, suspect: false };
-  const byTitle = (titleCol: number) => {
-    const out: Record<string, number> = {};
-    for (let r = 12; r <= g.length; r++) {
-      const k = cell(r, titleCol);
-      const v = cell(r, titleCol + 1);
-      if (typeof k !== "string" || k === "") break;
-      if (isNum(v)) out[k] = v;
-    }
-    return out;
-  };
-  const summary: MonthSummary = {
-    month,
-    incomeFixed: nums[0] as number,
-    incomeTemp: nums[1] as number,
-    incomeTotal: nums[2] as number,
-    expenseFixed: nums[3] as number,
-    expense: nums[4] as number,
-    expenseTotal: nums[5] as number,
-    incomeByTitle: byTitle(2),
-    expenseByTitle: byTitle(6),
-  };
-  const suspect =
-    (summary.incomeTotal !== 0 && Object.keys(summary.incomeByTitle).length === 0) ||
-    (summary.expenseTotal !== 0 && Object.keys(summary.expenseByTitle).length === 0);
-  return { summary, suspect };
-}
-
-async function readOutputs(sheets: sheets_v4.Sheets, spreadsheetId: string): Promise<OutputRead> {
-  const res = await sheets.spreadsheets.values.batchGet({
-    spreadsheetId,
-    ranges: MONTHS.map((m) => `'${outputSheet(m)}'!A1:G300`),
-    valueRenderOption: "UNFORMATTED_VALUE",
-  });
-  const parsed = MONTHS.map((m, i) => parseOutput(m, res.data.valueRanges?.[i]?.values as unknown[][]));
-  if (parsed.some((p) => !p.summary)) return { list: null, stale: true, suspect: false };
-  return { list: parsed.map((p) => p.summary as MonthSummary), stale: false, suspect: parsed.some((p) => p.suspect) };
-}
+export class TotalSheetError extends Error {}
 
 /**
- * HOME・収支入力の月一覧に使う、1 年分の月別集計。output シートを 1 回の読み取りで読む。
- * 関数になっていない古い output は、ここで 1 回だけ関数に書き換える。
- * 関数が動いていない疑いがあるときは、input から計算する（読み取りは増えるが正しい値を出す）。
+ * 1 年分の月別集計。total シート（各月の output を関数で 1 枚にまとめたもの）を 1 回の読み取りで読む。
+ * 関数版になっていない古い家計簿（total が無い・目印が違う）は、ここで 1 回だけ作り直す。
+ * 関数が動いていないときは、input を全部読む代わりに、原因のセルを示すエラーにする。
  */
 export async function readYearSummaries(auth: OAuth2Client, spreadsheetId: string) {
   const sheets = api(auth);
-  let read: OutputRead;
+  let read: Awaited<ReturnType<typeof readTotal>>;
   try {
-    read = await readOutputs(sheets, spreadsheetId);
+    read = await readTotal(sheets, spreadsheetId);
   } catch {
-    read = { list: null, stale: true, suspect: false }; // 月のシートが足りないとき（範囲が読めない）
+    read = { ok: false, reason: "stale", detail: "total シートがありません" }; // シートが無いと範囲が読めない
   }
-  if (read.stale) {
+  if (!read.ok && read.reason === "stale") {
     await ensureMonthSheets(sheets, spreadsheetId);
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId,
       requestBody: { valueInputOption: "USER_ENTERED", data: outputWrites() },
     });
-    read = await readOutputs(sheets, spreadsheetId);
+    read = await readTotal(sheets, spreadsheetId);
   }
-  let list = read.list;
-  if (!list || read.suspect) {
-    const months = await readYear(auth, spreadsheetId);
-    list = MONTHS.map((m) => summarizeMonth(m, months[m]));
-  }
-  return { summaries: list, total: summarizeYear(list) };
+  if (!read.ok) throw new TotalSheetError(`集計シートが計算できていません：${read.detail}`);
+  return { summaries: read.summaries, total: summarizeYear(read.summaries) };
 }
 
 function entryCells(e: NewEntry) {

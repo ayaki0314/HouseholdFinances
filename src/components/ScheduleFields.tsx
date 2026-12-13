@@ -1,5 +1,5 @@
 "use client";
-import { WEEKDAYS, type Schedule, type Timing } from "@/lib/recurring";
+import { WEEKDAYS, occurrences, parseSchedule, type Schedule, type Timing } from "@/lib/recurring";
 import { DateInput, Seg } from "./formParts";
 
 export interface ScheduleForm {
@@ -38,6 +38,23 @@ export function fromSchedule(s: Schedule): ScheduleForm {
   return s.type === "monthly"
     ? { cycle: "monthly", everyMonths: s.everyMonths, timings: s.timings, everyWeeks: 1, weekday: 1, startDate: s.startDate, endMonth: s.endMonth }
     : { cycle: "weekly", everyMonths: 1, timings: ["end"], everyWeeks: s.everyWeeks, weekday: s.weekday, startDate: s.startDate, endMonth: s.endMonth };
+}
+
+/** 入る日付の一覧（年の範囲）。入力が足りないときは null */
+export function previewDates(f: ScheduleForm, year: number): string[] | null {
+  try {
+    return occurrences(parseSchedule(toSchedule(f)), year);
+  } catch {
+    return null;
+  }
+}
+
+export function previewText(dates: string[] | null, year: number) {
+  if (!dates) return "時期を入れると、入る日付が表示されます。";
+  if (!dates.length) return `${year}年の中に入る日付がありません。開始日・終了の月を確認してください。`;
+  const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  const head = dates.slice(0, 4).map(md).join("、");
+  return `${dates.length}件が入ります：${head}${dates.length > 4 ? ` … ${md(dates[dates.length - 1])}` : ""}`;
 }
 
 /** 定期の時期の入力欄（月毎か週毎か、いつ入れるか、開始日、終了の月） */
@@ -96,7 +113,7 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
         </div>
       )}
       <div className="grid grid-cols-2 gap-3">
-        <DateInput label="開始日" value={value.startDate} onChange={(v) => set("startDate", v)} year={year} />
+        <DateInput label="開始日（この日以降に入ります）" value={value.startDate} onChange={(v) => set("startDate", v)} year={year} />
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-muted">終了の月（必須）</span>
           <input className="input" type="month" required value={value.endMonth} min={value.startDate.slice(0, 7)} onChange={(e) => set("endMonth", e.target.value)} />
