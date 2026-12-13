@@ -70,7 +70,7 @@ export async function demoApi(path: string): Promise<unknown> {
     return m >= 1 && m <= 12 ? { rows: monthRows(m) } : demoData();
   }
   if (path.startsWith("/api/recurring")) {
-    const schedule = { type: "monthly", everyMonths: 1, timings: ["end"], startDate: `${YEAR}-01-01`, endMonth: `${YEAR}-12` } as const;
+    const schedule = { type: "monthly", everyMonths: 1, timings: ["end"], startMonth: `${YEAR}-01`, endMonth: `${YEAR}-12` } as const;
     return {
       items: [
         { id: "r1", email: "demo@example.com", no: 1, kind: "expense", content: "家賃", accountTitle: "家賃", schedule, active: true, spreadsheetId: "demo", year: YEAR },

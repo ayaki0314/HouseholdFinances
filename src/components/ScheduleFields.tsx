@@ -1,6 +1,6 @@
 "use client";
-import { WEEKDAYS, occurrences, parseSchedule, type Schedule, type Timing } from "@/lib/recurring";
-import { DateInput, Seg } from "./formParts";
+import { WEEKDAYS, occurrences, parseSchedule, startMonthOf, type Schedule, type Timing } from "@/lib/recurring";
+import { Seg } from "./formParts";
 
 export interface ScheduleForm {
   cycle: "monthly" | "weekly";
@@ -8,7 +8,7 @@ export interface ScheduleForm {
   timings: Timing[];
   everyWeeks: number;
   weekday: number;
-  startDate: string;
+  startMonth: string;
   endMonth: string;
 }
 
@@ -18,26 +18,26 @@ const TIMINGS: [Timing, string][] = [
   ["end", "月末"],
 ];
 
-export const defaultScheduleForm = (startDate: string, year: number): ScheduleForm => ({
+export const defaultScheduleForm = (startMonth: string, year: number): ScheduleForm => ({
   cycle: "monthly",
   everyMonths: 1,
   timings: ["end"],
   everyWeeks: 1,
   weekday: 1,
-  startDate,
+  startMonth,
   endMonth: `${year}-12`,
 });
 
 export function toSchedule(f: ScheduleForm) {
   return f.cycle === "monthly"
-    ? { type: "monthly", everyMonths: f.everyMonths, timings: f.timings, startDate: f.startDate, endMonth: f.endMonth }
-    : { type: "weekly", everyWeeks: f.everyWeeks, weekday: f.weekday, startDate: f.startDate, endMonth: f.endMonth };
+    ? { type: "monthly", everyMonths: f.everyMonths, timings: f.timings, startMonth: f.startMonth, endMonth: f.endMonth }
+    : { type: "weekly", everyWeeks: f.everyWeeks, weekday: f.weekday, startMonth: f.startMonth, endMonth: f.endMonth };
 }
 
 export function fromSchedule(s: Schedule): ScheduleForm {
   return s.type === "monthly"
-    ? { cycle: "monthly", everyMonths: s.everyMonths, timings: s.timings, everyWeeks: 1, weekday: 1, startDate: s.startDate, endMonth: s.endMonth }
-    : { cycle: "weekly", everyMonths: 1, timings: ["end"], everyWeeks: s.everyWeeks, weekday: s.weekday, startDate: s.startDate, endMonth: s.endMonth };
+    ? { cycle: "monthly", everyMonths: s.everyMonths, timings: s.timings, everyWeeks: 1, weekday: 1, startMonth: startMonthOf(s), endMonth: s.endMonth }
+    : { cycle: "weekly", everyMonths: 1, timings: ["end"], everyWeeks: s.everyWeeks, weekday: s.weekday, startMonth: startMonthOf(s), endMonth: s.endMonth };
 }
 
 /** 入る日付の一覧（年の範囲）。入力が足りないときは null */
@@ -51,13 +51,13 @@ export function previewDates(f: ScheduleForm, year: number): string[] | null {
 
 export function previewText(dates: string[] | null, year: number) {
   if (!dates) return "時期を入れると、入る日付が表示されます。";
-  if (!dates.length) return `${year}年の中に入る日付がありません。開始日・終了の月を確認してください。`;
+  if (!dates.length) return `${year}年の中に入る日付がありません。開始の月・終了の月を確認してください。`;
   const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
   const head = dates.slice(0, 4).map(md).join("、");
   return `${dates.length}件が入ります：${head}${dates.length > 4 ? ` … ${md(dates[dates.length - 1])}` : ""}`;
 }
 
-/** 定期の時期の入力欄（月毎か週毎か、いつ入れるか、開始日、終了の月） */
+/** 定期の時期の入力欄（月毎か週毎か、いつ入れるか、開始の月、終了の月） */
 export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm; onChange: (v: ScheduleForm) => void; year: number }) {
   const set = <K extends keyof ScheduleForm>(k: K, v: ScheduleForm[K]) => onChange({ ...value, [k]: v });
   const toggle = (t: Timing) => set("timings", value.timings.includes(t) ? value.timings.filter((x) => x !== t) : [...value.timings, t]);
@@ -67,9 +67,9 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
       {value.cycle === "monthly" ? (
         <>
           <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-muted">何ヶ月毎か（1〜36）</span>
+            <span className="mb-1 block text-xs font-semibold text-muted">何ヶ月毎か（1〜12）</span>
             <select className="input" value={value.everyMonths} onChange={(e) => set("everyMonths", Number(e.target.value))}>
-              {Array.from({ length: 36 }, (_, i) => i + 1).map((n) => (
+              {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
                 <option key={n} value={n}>
                   {n === 1 ? "毎月" : `${n}ヶ月毎`}
                 </option>
@@ -113,10 +113,21 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
         </div>
       )}
       <div className="grid grid-cols-2 gap-3">
-        <DateInput label="開始日（この日以降に入ります）" value={value.startDate} onChange={(v) => set("startDate", v)} year={year} />
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-muted">開始の月（必須）</span>
+          <input
+            className="input"
+            type="month"
+            required
+            value={value.startMonth}
+            min={`${year}-01`}
+            max={`${year}-12`}
+            onChange={(e) => onChange({ ...value, startMonth: e.target.value, endMonth: value.endMonth < e.target.value ? e.target.value : value.endMonth })}
+          />
+        </label>
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-muted">終了の月（必須）</span>
-          <input className="input" type="month" required value={value.endMonth} min={value.startDate.slice(0, 7)} onChange={(e) => set("endMonth", e.target.value)} />
+          <input className="input" type="month" required value={value.endMonth} min={value.startMonth} max={`${year}-12`} onChange={(e) => set("endMonth", e.target.value)} />
         </label>
       </div>
     </div>

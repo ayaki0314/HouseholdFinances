@@ -6,6 +6,7 @@ import { ApiError, api } from "@/lib/client/api";
 import type { Me } from "@/lib/client/types";
 import { scheduleLabel, type RecurringItem } from "@/lib/recurring";
 import { useAccountTitles } from "./AccountTitlesDialog";
+import { RecurringForm } from "./EntryForm";
 import { Footer } from "./Footer";
 import { AmountInput, Err, TitleSelect } from "./formParts";
 import { Modal } from "./Modal";
@@ -20,6 +21,8 @@ export function RecurringView() {
   const [items, setItems] = useState<RecurringItem[] | null>(null);
   const [editing, setEditing] = useState<RecurringItem | null>(null);
   const [deleting, setDeleting] = useState<RecurringItem | null>(null);
+  const [stopping, setStopping] = useState<RecurringItem | null>(null);
+  const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,8 +50,12 @@ export function RecurringView() {
 
       <main className="mx-auto max-w-3xl space-y-3 px-4 pt-4">
         <p className="text-xs text-muted">
-          金額は保存していません（スプレッドシートにだけ入っています）。月末の前日 15:00 に、ここにある内容を LINE でお知らせします。新しい定期は、収支入力の「定期」か「一括入力」から登録します。
+          金額は保存していません（スプレッドシートにだけ入っています）。月末の前日 15:00 に、停止していない定期を LINE でお知らせします。「停止」すると、その翌日以降の行をスプレッドシートから消し、一覧には灰色で残ります。灰色の定期の「削除」で完全に消えます。
         </p>
+        <button className="btn-primary w-full" onClick={() => setAdding(true)} disabled={!id}>
+          ＋ 定期を追加
+        </button>
+        {!id && <p className="text-xs text-muted">追加するには、HOME のスプレッドシートを選んでから、フッターの「定期一覧」を開いてください。</p>}
         {notice && <p className="rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
         {error && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {!items ? (
@@ -58,13 +65,14 @@ export function RecurringView() {
         ) : (
           <ul className="space-y-2">
             {items.map((r) => (
-              <li key={r.id} className="card flex items-center gap-3 p-4">
+              <li key={r.id} className={`card flex items-center gap-3 p-4 ${r.stoppedAt ? "bg-black/[0.04] text-muted opacity-70" : ""}`}>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${r.kind === "income" ? "bg-blue-50 text-blue-700" : "bg-orange-50 text-orange-700"}`}>
                       {r.kind === "income" ? "収入" : "支出"}
                     </span>
                     <span className="truncate font-bold">{r.content}</span>
+                    {r.stoppedAt && <span className="rounded-full bg-black/10 px-2 py-0.5 text-[10px] font-semibold">停止済み（{r.stoppedAt.slice(5).replace("-", "/")}）</span>}
                   </span>
                   <span className="mt-1 block text-xs text-muted">
                     {r.kind === "expense" ? `${r.accountTitle}　` : ""}
@@ -72,9 +80,16 @@ export function RecurringView() {
                     {r.year ? `　${r.year}年の家計簿` : ""}
                   </span>
                 </span>
-                <button className="btn-ghost px-3 py-1.5 text-sm" onClick={() => setEditing(r)}>
-                  編集
-                </button>
+                {!r.stoppedAt && (
+                  <>
+                    <button className="btn-ghost px-3 py-1.5 text-sm" onClick={() => setEditing(r)}>
+                      編集
+                    </button>
+                    <button className="btn-ghost px-3 py-1.5 text-sm" onClick={() => setStopping(r)}>
+                      停止
+                    </button>
+                  </>
+                )}
                 <button className="btn-ghost px-3 py-1.5 text-sm text-red-600" onClick={() => setDeleting(r)}>
                   削除
                 </button>
@@ -92,6 +107,15 @@ export function RecurringView() {
           load();
         }}
       />
+      <StopDialog
+        item={stopping}
+        onClose={() => setStopping(null)}
+        onDone={(msg) => {
+          setNotice(msg);
+          load();
+        }}
+      />
+      {id && <AddDialog open={adding} spreadsheetId={id} onClose={() => setAdding(false)} onSaved={(msg) => { setNotice(msg); load(); }} />}
       <DeleteDialog
         item={deleting}
         onClose={() => setDeleting(null)}
@@ -132,7 +156,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
         method: "PATCH",
         body: { id: item.id, content, accountTitle: item.kind === "expense" ? accountTitle : undefined, amount: amount.trim(), schedule: toSchedule(schedule) },
       });
-      onSaved(amount.trim() ? `「${content}」を更新しました（今日以降の行を入れ直し、${r.added}件入れました）。` : `「${content}」を更新しました。`);
+      onSaved(amount.trim() ? `「${content}」を更新しました（スプレッドシートの行を入れ直し、${r.added}件入れました）。` : `「${content}」を更新しました。`);
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -150,7 +174,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
         <input className="input" required value={content} onChange={(e) => setContent(e.target.value)} />
       </label>
       <AmountInput
-        label="金額（変えるときだけ入れる。保存していないので空欄です）"
+        label="金額（空欄なら、今の行の金額をそのまま使う）"
         value={amount}
         onChange={setAmount}
         required={false}
@@ -158,7 +182,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
       />
       <ScheduleFields value={schedule} onChange={setSchedule} year={year} />
       <p className="rounded-xl bg-black/[0.03] p-2 text-[11px] text-muted">
-        金額を空にすると、内容・勘定科目だけを直します（時期は変えられません）。金額を入れると、今日以降の入れ済みの行を消して、この内容・金額・時期で入れ直します。過去の行は残ります。
+        時期（開始の月・終了の月・間隔・時期）を変えると、この定期の入れ済みの行を全部消して、新しい時期で入れ直します。金額は、入力があればそれ、なければ今ある行（いちばん新しい日付）の金額を使います。時期が同じなら、内容・勘定科目だけを直します。
       </p>
       <Err text={error} />
       <button className="btn-primary w-full" disabled={busy || (schedule.cycle === "monthly" && !schedule.timings.length)}>
@@ -193,12 +217,13 @@ function DeleteDialog({ item, onClose, onDeleted }: { item: RecurringItem | null
       {item && (
         <div className="space-y-3 text-sm">
           <p>
-            「<b>{item.content}</b>」を削除します。Firestore から消え、月末前日のお知らせにも出なくなります。
+            「<b>{item.content}</b>」を削除します。Firestore から完全に消え、月末前日のお知らせにも出なくなります。
           </p>
-          <label className="flex items-center gap-2 text-xs">
+          {!item.stoppedAt && <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={removeRows} onChange={(e) => setRemoveRows(e.target.checked)} />
             スプレッドシートに入れ済みの、今日以降の行も削除する（過去の行は残ります）
-          </label>
+          </label>}
+          {item.stoppedAt && <p className="text-xs text-muted">停止済みなので、Firestore のデータだけが完全に消えます。スプレッドシートには触りません。</p>}
           <Err text={error} />
           <div className="flex gap-2">
             <button className="btn-ghost flex-1" onClick={onClose} disabled={busy}>
@@ -209,6 +234,64 @@ function DeleteDialog({ item, onClose, onDeleted }: { item: RecurringItem | null
             </button>
           </div>
         </div>
+      )}
+    </Modal>
+  );
+}
+
+function StopDialog({ item, onClose, onDone }: { item: RecurringItem | null; onClose: () => void; onDone: (msg: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function stop() {
+    if (!item) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ removed: number }>("/api/recurring", { method: "PUT", body: { id: item.id } });
+      onDone(`「${item.content}」を停止しました（明日以降の行を${r.removed}件消しました）。`);
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open={Boolean(item)} onClose={onClose} title="定期を停止">
+      {item && (
+        <div className="space-y-3 text-sm">
+          <p>
+            「<b>{item.content}</b>」を停止します。終了の月が来ていなくても、停止した日の翌日以降の行がスプレッドシートから消えます。Firestore には停止済みの印を付けて一覧に残し、月末前日のお知らせの対象から外れます。元には戻せません。
+          </p>
+          <Err text={error} />
+          <div className="flex gap-2">
+            <button className="btn-ghost flex-1" onClick={onClose} disabled={busy}>
+              やめる
+            </button>
+            <button className="btn-primary flex-1" onClick={stop} disabled={busy}>
+              {busy ? "停止中…" : "停止する"}
+            </button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function AddDialog({ open, spreadsheetId, onClose, onSaved }: { open: boolean; spreadsheetId: string; onClose: () => void; onSaved: (msg: string) => void }) {
+  const [year, setYear] = useState<number | null>(null);
+  const { all: titles } = useAccountTitles(open, spreadsheetId);
+  useEffect(() => {
+    if (open && year === null) api<{ year: number }>(`/api/sheets/${spreadsheetId}`).then((r) => setYear(r.year)).catch(() => undefined);
+  }, [open, year, spreadsheetId]);
+  return (
+    <Modal open={open} onClose={onClose} title="定期を追加">
+      {year && titles.length ? (
+        <RecurringForm spreadsheetId={spreadsheetId} year={year} titles={titles} onSaved={(m) => m && onSaved(m)} onClose={onClose} />
+      ) : (
+        <p className="py-6 text-center text-sm text-muted">読み込み中…</p>
       )}
     </Modal>
   );

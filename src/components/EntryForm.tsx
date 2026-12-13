@@ -145,7 +145,7 @@ function SimpleForm({
 }
 
 // ---------- 定期 ----------
-function RecurringForm({
+export function RecurringForm({
   spreadsheetId,
   year,
   titles,
@@ -153,7 +153,7 @@ function RecurringForm({
   onClose,
 }: Done & { spreadsheetId: string; year: number; titles: string[] }) {
   const [kind, setKind] = useState<"expense" | "income">("expense");
-  const [schedule, setSchedule] = useState(() => defaultScheduleForm(`${year}-01-01`, year));
+  const [schedule, setSchedule] = useState(() => defaultScheduleForm(`${year}-01`, year));
   const [accountTitle, setAccountTitle] = useState(titles[0] ?? "");
   const [content, setContent] = useState("");
   const [amount, setAmount] = useState("");
@@ -238,7 +238,7 @@ function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadsheetId: s
         <span className="mb-1 block text-xs font-semibold text-muted">LINE で送るときと同じテキストを貼り付け</span>
         <textarea
           className="input min-h-44 font-mono text-xs"
-          placeholder={"1/1\nご飯、食費、1000\nうち、タバコ、趣味費、640\n田町駅と渋谷駅、交通費、209×2\n1月売上、臨時収入、1000"}
+          placeholder={"1/1\nご飯、食費、1000\nうち、タバコ、趣味費、640\n田町駅と渋谷駅、交通費、209×2\n1月売上、臨時収入、1000\n定期支出、12月、家賃、家賃、100000"}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
@@ -247,11 +247,11 @@ function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadsheetId: s
         <summary className="cursor-pointer">書き方</summary>
         <pre className="mt-1 whitespace-pre-wrap rounded-xl bg-black/[0.03] p-2">{`1/1                              ← 日付（以降の行に使う）
 内容、勘定科目、金額              ← 支出（先頭に「支出、」を付けてもよい）
-臨時収入、内容、金額
-定期支出、内容、勘定科目、金額
-定期収入、内容、金額
+内容、臨時収入、金額
+定期支出、終了月、内容、勘定科目、金額
+定期収入、終了月、内容、金額
 うち、内容、勘定科目、金額        ← 直前の支出から差し引く`}</pre>
-        定期は、直前の日付の行（例：1/1）から毎月・月末に、その年の12月まで入ります。日付の行がなければ今日からです。末尾に「月初」「月中」も書けます。細かい変更は定期一覧で。
+        終了月は「12月」「2026-12」など。定期は、直前の日付の行（例：1/1）の月から終了月まで、毎月・月末に入ります。日付の行がなければ今日の月からです。末尾に「月初」「月中」も書けます。細かい変更は定期一覧で。
       </details>
       <Err text={error} />
       {result && (

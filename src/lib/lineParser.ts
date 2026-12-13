@@ -15,10 +15,10 @@ import type { NewEntry } from "./types";
  *   1月売上、臨時収入、1000           ← 収入（臨時）
  *   割り勘、食費、-500                ← マイナスもOK
  *   支出、内容、勘定科目、金額         ← 「支出」は省略できる（上の形と同じ）
- *   臨時収入、内容、金額               ← 収入（臨時）
- *   定期支出、内容、勘定科目、金額     ← 定期の支出。直前の日付から毎月・月末、その年の12月まで
- *   定期収入、内容、金額               ← 定期の収入。同上
- *   （定期は末尾に「月初」「月中」「月末」を足すと、その時期に入る。「月初・月末」のように複数も可）
+ *   内容、臨時収入、金額               ← 収入（臨時）（勘定科目の場所に「臨時収入」と書く）
+ *   定期支出、終了月、内容、勘定科目、金額  ← 定期の支出。直前の日付の月から終了月まで、毎月・月末（例：定期支出、12月、家賃、家賃、100000）
+ *   定期収入、終了月、内容、金額           ← 定期の収入。同上
+ *   （終了月は「12月」「12」「2026-12」「2026年12月」など。定期は末尾に「月初」「月中」「月末」を足すと、その時期に入る。「月初・月末」のように複数も可）
  * 何ヶ月毎・何週間毎などの細かい指定は、アプリの「定期一覧」で直せる。
  */
 
@@ -119,13 +119,18 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
       continue;
     }
 
-    // 定期支出、内容、勘定科目、金額［、月初・月中・月末］ ／ 定期収入、内容、金額［、…］
-    if ((fields[0] === "定期支出" && (fields.length === 4 || fields.length === 5)) || (fields[0] === "定期収入" && (fields.length === 3 || fields.length === 4))) {
+    // 定期支出、終了月、内容、勘定科目、金額［、月初・月中・月末］ ／ 定期収入、終了月、内容、金額［、…］
+    if ((fields[0] === "定期支出" && (fields.length === 5 || fields.length === 6)) || (fields[0] === "定期収入" && (fields.length === 4 || fields.length === 5))) {
       const kind: RecurringKind = fields[0] === "定期支出" ? "expense" : "income";
-      const [, content, ...rest] = fields;
+      const [, endText, content, ...rest] = fields;
       const title = kind === "expense" ? rest[0] : FIXED_INCOME_TITLE;
       const amount = normalizeAmount(kind === "expense" ? rest[1] : rest[0]);
       const timingText = kind === "expense" ? rest[2] : rest[1];
+      const endMonth = parseEndMonth(endText, year);
+      if (!endMonth) {
+        errors.push({ line: rawLine, reason: "終了月が読み取れません（例：12月、2026-12）" });
+        continue;
+      }
       if (!amount) {
         errors.push({ line: rawLine, reason: "金額が読み取れません" });
         continue;
@@ -140,22 +145,11 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
         continue;
       }
       try {
-        const schedule = parseSchedule({ type: "monthly", everyMonths: 1, timings, startDate: date, endMonth: `${year}-12` });
+        const schedule = parseSchedule({ type: "monthly", everyMonths: 1, timings, startMonth: date.slice(0, 7), endMonth });
         recurrings.push({ kind, content, accountTitle: title, amount, schedule });
       } catch (e) {
         errors.push({ line: rawLine, reason: (e as Error).message });
       }
-      continue;
-    }
-
-    // 臨時収入、内容、金額
-    if (fields[0] === "臨時収入" && fields.length === 3) {
-      const amount = normalizeAmount(fields[2]);
-      if (!amount) {
-        errors.push({ line: rawLine, reason: "金額が読み取れません" });
-        continue;
-      }
-      entries.push(row({ content: fields[1], accountTitle: TEMP_INCOME_TITLE, date, incomeTemp: amount }));
       continue;
     }
 
@@ -186,6 +180,24 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
   }
 
   return { entries, recurrings, errors };
+}
+
+/** 「12月」「12」「2026-12」「2026年12月」を YYYY-MM に。年がなければ year。読めなければ null */
+export function parseEndMonth(text: string | undefined, year: number): string | null {
+  const t = (text ?? "").normalize("NFKC").trim();
+  let y = year;
+  let m: number;
+  const full = /^(\d{4})[-\/年](\d{1,2})月?$/.exec(t);
+  if (full) {
+    y = Number(full[1]);
+    m = Number(full[2]);
+  } else {
+    const short = /^(\d{1,2})月?$/.exec(t);
+    if (!short) return null;
+    m = Number(short[1]);
+  }
+  if (m < 1 || m > 12) return null;
+  return `${y}-${String(m).padStart(2, "0")}`;
 }
 
 /** 「月末」「月初・月中」などを Timing の配列に。省略は月末。読めなければ null */

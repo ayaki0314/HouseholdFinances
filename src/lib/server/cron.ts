@@ -4,7 +4,6 @@ import { scheduleLabel, type RecurringItem } from "../recurring";
 import { env } from "./env";
 import { push } from "./line";
 import {
-  deactivateRecurring,
   getUser,
   listAllActiveRecurring,
   listLineUsers,
@@ -49,10 +48,9 @@ async function monthEndEve(now: Date) {
   for (const r of all) byEmail.set(r.email, [...(byEmail.get(r.email) ?? []), r]);
 
   let sent = 0;
-  const expired: string[] = [];
+  let finished = 0;
   for (const [email, items] of byEmail) {
     const live = items.filter((r) => r.schedule.endMonth >= thisMonth).sort((a, b) => a.no - b.no);
-    items.filter((r) => r.schedule.endMonth < thisMonth).forEach((r) => expired.push(r.id));
     if (!live.length) continue;
     const user = await getUser(email);
     if (user?.lineUserId) {
@@ -66,10 +64,10 @@ async function monthEndEve(now: Date) {
       );
       sent++;
     }
-    live.filter((r) => r.schedule.endMonth === thisMonth).forEach((r) => expired.push(r.id));
+    finished += live.filter((r) => r.schedule.endMonth === thisMonth).length;
   }
-  await deactivateRecurring(expired);
-  return { sent, finished: expired.length };
+  // 終了の月を過ぎた定期は、通知の対象から外れるだけで、一覧には残る（削除は定期一覧から）
+  return { sent, finished };
 }
 
 async function loginReminder() {

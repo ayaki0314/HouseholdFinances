@@ -331,6 +331,8 @@ export interface RecurringRowRef {
   /** input の行の位置（1 始まり。ヘッダーが 1） */
   row: number;
   date: string;
+  /** その行の金額（数値か「=1000-640」のような式） */
+  amount: string;
 }
 
 /** 定期の列（収入（定期）／支出（定期））で、内容と勘定科目が合う行を全月から探す。読み取り 1 回 */
@@ -355,7 +357,7 @@ export async function findRecurringRows(
       const amountCol = kind === "income" ? r[2] : r[4];
       const has = cellToString(amountCol) !== "" && cellToString(amountCol) !== "0";
       if (has && cellToString(r[6]) === content && cellToString(r[5]) === accountTitle) {
-        out.push({ month: m, row: idx + 2, date: cellToIsoDate(r[7]) });
+        out.push({ month: m, row: idx + 2, date: cellToIsoDate(r[7]), amount: cellToString(amountCol) });
       }
     });
   });

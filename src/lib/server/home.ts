@@ -6,6 +6,7 @@ import { allowedTitles, pickFileForYear } from "../summary";
 import type { SheetFile } from "../types";
 import { ensureFolder, findMissingFileIds, importSharedSpreadsheet, listYearFiles } from "./drive";
 import type { Session } from "./session";
+import { startMonthOf } from "../recurring";
 import { addRecurringToSheet } from "./recurringService";
 import { appendEntries, createYearSpreadsheet } from "./sheets";
 import {
@@ -154,7 +155,7 @@ async function applyPendingEntries(session: Session, auth: Auth.OAuth2Client, fo
   // 定期：行を金額つきで入れ、Firestore には内容と時期だけを残す。金額はここで消える
   const doneRecurring: string[] = [];
   for (const p of pendingRecurring) {
-    const year = Number(p.recurring.schedule.startDate.slice(0, 4));
+    const year = Number(startMonthOf(p.recurring.schedule).slice(0, 4));
     try {
       const target = await targetFor(session, auth, folderId, files, year);
       await addRecurringToSheet(auth, target.id, session.email, year, p.recurring, rules.toRegister);

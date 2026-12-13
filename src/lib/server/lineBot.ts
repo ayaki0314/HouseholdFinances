@@ -52,7 +52,7 @@ export async function handleLineText(lineUserId: string, text: string, replyToke
     return;
   }
   if (/^定期(一覧)?$/.test(t)) {
-    const list = await listRecurring(user.email);
+    const list = await listRecurring(user.email, false);
     await reply(
       replyToken,
       list.length ? `定期の一覧（金額は保存していません）\n${recurringListText(list)}\n\n変更はアプリにログインして行えます。\n${env.appUrl}` : "定期の登録はありません。",

@@ -1,31 +1,33 @@
 import type { NextRequest } from "next/server";
-import { todayIso } from "@/lib/date";
-import { parseSchedule } from "@/lib/recurring";
+import { addDaysIso, todayIso } from "@/lib/date";
+import { parseSchedule, startMonthOf } from "@/lib/recurring";
 import { requireGoogle } from "@/lib/server/google";
 import { BadRequest, handleWithValidation, json } from "@/lib/server/http";
 import { addRecurringToSheetRows, titleRules } from "@/lib/server/recurringService";
 import { deleteRecurringRows, findRecurringRows, renameRecurringRows } from "@/lib/server/sheets";
-import { addSheetTitles, deleteRecurring, getRecurring, listRecurring, updateRecurring } from "@/lib/server/store";
+import { addSheetTitles, deleteRecurring, getRecurring, listRecurring, stopRecurring, updateRecurring } from "@/lib/server/store";
 import { normalizeAmount } from "@/lib/amount";
 
 /** 登録中の定期（内容と時期だけ。金額は保存していない） */
 export async function GET() {
   return handleWithValidation(async () => {
     const { session } = await requireGoogle();
-    return json({ items: await listRecurring(session.email) });
+    return json({ items: await listRecurring(session.email, false) });
   });
 }
 
 /**
  * 定期の編集。
- *  - 金額を空にすると、内容・勘定科目だけを直す（行の金額と日付はそのまま。時期は変えられない）
- *  - 金額を入れると、今日以降の行を消して、新しい内容・金額・時期で入れ直す（過去の行は残す）
+ *  - 時期（開始の月・終了の月・間隔など）が変わるときは、スプレッドシートの定期の行を全部消して、新しい時期で入れ直す。
+ *    金額は、入力があればそれ、なければ今ある行の金額（いちばん新しい日付の行）を使う
+ *  - 時期が同じなら、内容・勘定科目だけを直す（金額と日付はそのまま）。金額を入れたときは入れ直す
  */
 export async function PATCH(req: NextRequest) {
   return handleWithValidation(async () => {
     const { session, auth } = await requireGoogle();
     const body = await req.json();
     const item = await getRecurring(session.email, String(body.id ?? ""));
+    if (item.stoppedAt) throw new BadRequest("停止済みの定期は編集できません。削除して登録し直してください");
     if (!item.spreadsheetId || !item.year) throw new BadRequest("この定期は入れ先のスプレッドシートが分かりません。削除して登録し直してください");
     const content = String(body.content ?? "").trim().slice(0, 200);
     if (!content) throw new BadRequest("内容を入れてください");
@@ -38,22 +40,23 @@ export async function PATCH(req: NextRequest) {
     } catch (e) {
       throw new BadRequest((e as Error).message);
     }
+    if (startMonthOf(schedule).slice(0, 4) !== String(item.year)) throw new BadRequest(`開始の月は${item.year}年にしてください`);
     const rawAmount = String(body.amount ?? "").trim();
-    const amount = rawAmount ? normalizeAmount(rawAmount) : null;
-    if (rawAmount && (amount === null || amount === "0")) throw new BadRequest(`金額「${rawAmount}」が読み取れません`);
-    const sameSchedule = JSON.stringify(schedule) === JSON.stringify(item.schedule);
-    if (!amount && !sameSchedule) throw new BadRequest("時期を変えるときは、金額も入れてください（金額は保存していないため）");
+    const given = rawAmount ? normalizeAmount(rawAmount) : null;
+    if (rawAmount && (given === null || given === "0")) throw new BadRequest(`金額「${rawAmount}」が読み取れません`);
+    const sameSchedule = JSON.stringify(schedule) === JSON.stringify(parseSchedule(item.schedule));
 
-    const today = todayIso();
     const refs = await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle);
     let added = 0;
-    if (!amount) {
+    if (sameSchedule && !given) {
       await renameRecurringRows(auth, item.spreadsheetId, refs, { content, accountTitle });
     } else {
-      // 過去の行は名前だけ直し、今日以降の行は消して入れ直す（先に名前を直さないと、消したあとに行の位置がずれる）
-      await renameRecurringRows(auth, item.spreadsheetId, refs.filter((r) => r.date < today), { content, accountTitle });
-      await deleteRecurringRows(auth, item.spreadsheetId, refs, today);
-      added = await addRecurringToSheetRows(auth, item.spreadsheetId, item.year, { kind: item.kind, content, accountTitle, amount, schedule }, today);
+      const latest = [...refs].sort((a, b) => b.date.localeCompare(a.date))[0];
+      const amount = given ?? latest?.amount;
+      if (!amount) throw new BadRequest("今ある行が見つからないので、金額を入れてください");
+      // 古い行を全部消して、新しい時期で入れ直す
+      await deleteRecurringRows(auth, item.spreadsheetId, refs, "0000-00-00");
+      added = await addRecurringToSheetRows(auth, item.spreadsheetId, item.year, { kind: item.kind, content, accountTitle, amount, schedule }, "0000-00-00");
     }
     if (item.kind === "expense") await addSheetTitles(item.spreadsheetId, rules.toRegister(accountTitle));
     await updateRecurring(session.email, item.id, { content, accountTitle, schedule });
@@ -61,14 +64,36 @@ export async function PATCH(req: NextRequest) {
   });
 }
 
-/** 定期の削除。removeRows が true なら、今日以降に入れ済みの行もスプレッドシートから消す */
+/** 定期の停止。停止した日の翌日以降の行をスプレッドシートから消し、Firestore には停止済みの印を付ける（一覧には残る） */
+export async function PUT(req: NextRequest) {
+  return handleWithValidation(async () => {
+    const { session, auth } = await requireGoogle();
+    const body = await req.json();
+    const item = await getRecurring(session.email, String(body.id ?? ""));
+    if (item.stoppedAt) throw new BadRequest("すでに停止しています");
+    const today = todayIso();
+    let removed = 0;
+    if (item.spreadsheetId) {
+      const refs = await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle);
+      removed = await deleteRecurringRows(auth, item.spreadsheetId, refs, addDaysIso(today, 1));
+    }
+    await stopRecurring(session.email, item.id, today);
+    return json({ ok: true, removed });
+  });
+}
+
+/**
+ * 定期の削除。
+ *  - 停止済みの定期：Firestore から完全に消す（スプレッドシートは触らない）
+ *  - それ以外：removeRows が true なら、今日以降に入れ済みの行もスプレッドシートから消す
+ */
 export async function DELETE(req: NextRequest) {
   return handleWithValidation(async () => {
     const { session, auth } = await requireGoogle();
     const body = await req.json();
     const item = await getRecurring(session.email, String(body.id ?? ""));
     let removed = 0;
-    if (body.removeRows && item.spreadsheetId) {
+    if (!item.stoppedAt && body.removeRows && item.spreadsheetId) {
       const refs = await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle);
       removed = await deleteRecurringRows(auth, item.spreadsheetId, refs, todayIso());
     }

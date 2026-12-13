@@ -263,11 +263,10 @@ export async function addRecurring(
   return no;
 }
 
-export async function deactivateRecurring(ids: string[]) {
-  if (!ids.length) return;
-  const batch = db().batch();
-  ids.forEach((id) => batch.update(db().collection(COL.recurringExpenses).doc(id), { active: false }));
-  await batch.commit();
+/** 定期を停止する（停止した日を残し、月末前日のお知らせの対象から外す。一覧には残る） */
+export async function stopRecurring(email: string, id: string, stoppedAt: string) {
+  await getRecurring(email, id);
+  await db().collection(COL.recurringExpenses).doc(id).update({ active: false, stoppedAt });
 }
 
 /** 自分の定期を、形が古いものも含めて全部（ログイン時の整理用） */

@@ -11,12 +11,12 @@ export type Timing = "start" | "mid" | "end";
 export type Schedule =
   | {
       type: "monthly";
-      /** 何ヶ月毎か（1〜36） */
+      /** 何ヶ月毎か（1〜12） */
       everyMonths: number;
       /** 月初（1日）・月中（15日）・月末 */
       timings: Timing[];
-      /** 開始日 YYYY-MM-DD（これより前の日付は入れない） */
-      startDate: string;
+      /** 開始の月 YYYY-MM（その月から。開始日は持たない） */
+      startMonth: string;
       /** 終了の月 YYYY-MM（その月末まで） */
       endMonth: string;
     }
@@ -26,7 +26,7 @@ export type Schedule =
       everyWeeks: number;
       /** 曜日（0=日〜6=土） */
       weekday: number;
-      startDate: string;
+      startMonth: string;
       endMonth: string;
     };
 
@@ -41,6 +41,8 @@ export interface RecurringItem {
   accountTitle: string;
   schedule: Schedule;
   active: boolean;
+  /** 停止した日 YYYY-MM-DD（停止すると、この日の翌日以降の行をスプレッドシートから消す）。停止していなければ無い */
+  stoppedAt?: string;
   /** 行を入れたスプレッドシート（定期一覧から編集・削除するときに使う）と、その年 */
   spreadsheetId?: string;
   year?: number;
@@ -57,25 +59,26 @@ const isMonth = (s: unknown): s is string => typeof s === "string" && /^\d{4}-(0
 /** 画面やAPIから来た値を検証して Schedule にする。不正なら理由を投げる */
 export function parseSchedule(raw: unknown): Schedule {
   const b = (raw ?? {}) as Record<string, unknown>;
-  const startDate = b.startDate;
+  // 古いデータ（startDate）も読める
+  const startMonth = isMonth(b.startMonth) ? b.startMonth : isDate(b.startDate) ? b.startDate.slice(0, 7) : null;
   const endMonth = b.endMonth;
-  if (!isDate(startDate)) throw new Error("開始日を入れてください");
+  if (!startMonth) throw new Error("開始の月を入れてください");
   if (!isMonth(endMonth)) throw new Error("終了の月を入れてください");
-  if (endMonth < startDate.slice(0, 7)) throw new Error("終了の月は開始日の月以降にしてください");
+  if (endMonth < startMonth) throw new Error("終了の月は開始の月以降にしてください");
   if (b.type === "monthly") {
     const everyMonths = Number(b.everyMonths);
-    if (!Number.isInteger(everyMonths) || everyMonths < 1 || everyMonths > 36) throw new Error("何ヶ月毎かは 1〜36 で選んでください");
+    if (!Number.isInteger(everyMonths) || everyMonths < 1 || everyMonths > 12) throw new Error("何ヶ月毎かは 1〜12 で選んでください");
     const given = Array.isArray(b.timings) ? b.timings : [];
     const timings = TIMING_ORDER.filter((t) => given.includes(t));
     if (!timings.length) throw new Error("月初・月中・月末のどれかを選んでください");
-    return { type: "monthly", everyMonths, timings, startDate, endMonth };
+    return { type: "monthly", everyMonths, timings, startMonth, endMonth };
   }
   if (b.type === "weekly") {
     const everyWeeks = Number(b.everyWeeks);
     const weekday = Number(b.weekday);
     if (!Number.isInteger(everyWeeks) || everyWeeks < 1 || everyWeeks > 4) throw new Error("何週間毎かは 1〜4 で選んでください");
     if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw new Error("曜日を選んでください");
-    return { type: "weekly", everyWeeks, weekday, startDate, endMonth };
+    return { type: "weekly", everyWeeks, weekday, startMonth, endMonth };
   }
   throw new Error("定期の種類（月毎・週毎）を選んでください");
 }
@@ -85,12 +88,18 @@ function monthIndex(ym: string) {
 }
 
 /** 予定の日付を、指定した年の範囲で全部出す（古い順） */
+/** 保存済みの古い形（startDate）も含めて、開始の月を取り出す */
+export function startMonthOf(s: Schedule): string {
+  const legacy = (s as unknown as { startDate?: string }).startDate;
+  return s.startMonth ?? legacy?.slice(0, 7) ?? s.endMonth;
+}
+
 export function occurrences(s: Schedule, year: number): string[] {
   const out: string[] = [];
   const yearStart = `${year}-01-01`;
   const yearEnd = `${year}-12-31`;
   if (s.type === "monthly") {
-    const first = monthIndex(s.startDate.slice(0, 7));
+    const first = monthIndex(startMonthOf(s));
     const last = monthIndex(s.endMonth);
     for (let mi = first; mi <= last; mi += s.everyMonths) {
       const y = Math.floor(mi / 12);
@@ -98,12 +107,12 @@ export function occurrences(s: Schedule, year: number): string[] {
       if (y !== year) continue;
       for (const t of s.timings) {
         const day = t === "start" ? 1 : t === "mid" ? 15 : lastDayOfMonth(y, m);
-        const iso = toIso({ year: y, month: m, day });
-        if (iso >= s.startDate) out.push(iso);
+        out.push(toIso({ year: y, month: m, day }));
       }
     }
   } else {
-    const [sy, sm, sd] = s.startDate.split("-").map(Number);
+    const [sy, sm] = startMonthOf(s).split("-").map(Number);
+    const sd = 1;
     const start = Date.UTC(sy, sm - 1, sd);
     const startWd = new Date(start).getUTCDay();
     let t = start + ((s.weekday - startWd + 7) % 7) * 86400000;
