@@ -1,0 +1,233 @@
+"use client";
+import { AnimatePresence, motion } from "framer-motion";
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, api, yen } from "@/lib/client/api";
+import type { HomeState, Me, SheetFile, YearData } from "@/lib/client/types";
+import { MonthlyBars, TitleDonut } from "./Charts";
+import { Footer } from "./Footer";
+
+export function Dashboard({ me, initialId }: { me: Me; initialId: string | null }) {
+  const [home, setHome] = useState<HomeState | null>(null);
+  const [file, setFile] = useState<SheetFile | null>(null);
+  const [loaded, setData] = useState<YearData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [openMonth, setOpenMonth] = useState<number | null>(null);
+
+  const fail = useCallback((e: unknown) => {
+    if (e instanceof ApiError && e.status === 401) window.location.replace("/");
+    else setError((e as Error).message);
+  }, []);
+
+  useEffect(() => {
+    api<HomeState>("/api/home", { method: "POST" })
+      .then((h) => {
+        setHome(h);
+        // 収支入力画面から戻ったときは、その年を表示する
+        setFile(h.files.find((f) => f.id === initialId) ?? h.selected);
+        const notes = [];
+        if (h.importedShares.length) notes.push(`共有された「${h.importedShares.join("」「")}」を追加しました。`);
+        if (h.appliedLineEntries) notes.push(`LINE で受け付けた ${h.appliedLineEntries} 件を反映しました。`);
+        if (notes.length) setNotice(notes.join(" "));
+      })
+      .catch(fail);
+  }, [fail, initialId]);
+
+  useEffect(() => {
+    if (!file) return;
+    api<YearData>(`/api/sheets/${file.id}`).then(setData).catch(fail);
+  }, [file, fail]);
+
+  // 年を切り替えた直後は、前の年のデータを出さない
+  const data = loaded && loaded.id === file?.id ? loaded : null;
+  // プルダウンはスプレッドシート名の一覧。年の新しい順、同じ年は名前順
+  const files = home ? [...home.files].sort((a, b) => b.year - a.year || a.name.localeCompare(b.name, "ja")) : [];
+  const balance = data ? data.total.incomeTotal - data.total.expenseTotal : 0;
+
+  return (
+    <div className="min-h-dvh pb-28">
+      <header className="sticky top-0 z-30 border-b border-black/5 bg-background/80 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/icon.png" alt="HouseholdFinances" width={32} height={32} className="h-8 w-8" />
+          <select
+            className="min-w-0 max-w-[60%] truncate rounded-full border border-black/10 bg-white px-4 py-1.5 text-sm font-bold shadow-sm"
+            value={file?.id ?? ""}
+            onChange={(e) => home && setFile(home.files.find((f) => f.id === e.target.value) ?? null)}
+            aria-label="表示するスプレッドシート"
+            disabled={!home}
+          >
+            {files.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+          <span className="ml-auto truncate text-xs text-muted">{me.name}</span>
+          {me.picture && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={me.picture} alt="" className="h-8 w-8 rounded-full" referrerPolicy="no-referrer" />
+          )}
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
+        <AnimatePresence>
+          {notice && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="flex items-start gap-2 rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-800"
+            >
+              <span className="flex-1">{notice}</span>
+              <button onClick={() => setNotice(null)} aria-label="閉じる">
+                ✕
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        {error && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+
+        {!data ? (
+          <Skeleton />
+        ) : (
+          <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+            <p className="px-1 text-xs text-muted">{data.name}</p>
+            <div className="grid grid-cols-3 gap-3">
+              <Stat label="収入" value={data.total.incomeTotal} />
+              <Stat label="支出" value={data.total.expenseTotal} />
+              <Stat label="収支" value={balance} tone={balance >= 0 ? "good" : "bad"} />
+            </div>
+
+            <section className="card p-5">
+              <h2 className="mb-3 font-bold">支出の内訳（勘定科目）</h2>
+              <TitleDonut byTitle={data.total.expenseByTitle} emptyText="まだ支出がありません" />
+            </section>
+
+            <section className="card p-5">
+              <h2 className="mb-3 font-bold">収入の内訳</h2>
+              <TitleDonut byTitle={data.total.incomeByTitle} emptyText="まだ収入がありません" />
+            </section>
+
+            <section className="card p-5">
+              <h2 className="mb-3 font-bold">月毎の収入と支出</h2>
+              <MonthlyBars summaries={data.summaries} />
+            </section>
+
+            <section className="card divide-y divide-black/5 overflow-hidden">
+              <h2 className="p-5 pb-3 font-bold">月毎の内訳</h2>
+              {data.summaries.map((s) => {
+                const open = openMonth === s.month;
+                return (
+                  <div key={s.month}>
+                    <button
+                      className="flex w-full items-center gap-3 px-5 py-3 text-left text-sm hover:bg-black/[0.02]"
+                      onClick={() => setOpenMonth(open ? null : s.month)}
+                      aria-expanded={open}
+                    >
+                      <span className="w-10 font-bold">{s.month}月</span>
+                      <span className="flex-1 text-muted">
+                        収入 <b className="tabular-nums text-foreground">{yen(s.incomeTotal)}</b>
+                      </span>
+                      <span className="flex-1 text-muted">
+                        支出 <b className="tabular-nums text-foreground">{yen(s.expenseTotal)}</b>
+                      </span>
+                      <motion.span animate={{ rotate: open ? 90 : 0 }} className="text-muted" aria-hidden>
+                        ›
+                      </motion.span>
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {open && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: "auto", opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="grid gap-4 bg-black/[0.02] px-5 py-4 text-sm sm:grid-cols-2">
+                            <Breakdown
+                              title="収入"
+                              rows={[
+                                ["収入（定期）", s.incomeFixed],
+                                ["収入（臨時）", s.incomeTemp],
+                              ]}
+                              byTitle={s.incomeByTitle}
+                            />
+                            <Breakdown
+                              title="支出"
+                              rows={[
+                                ["支出（定期）", s.expenseFixed],
+                                ["支出", s.expense],
+                              ]}
+                              byTitle={s.expenseByTitle}
+                            />
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </section>
+          </motion.div>
+        )}
+      </main>
+
+      <Footer year={file?.year} spreadsheetId={file?.id} spreadsheetName={file?.name} lineLinked={me.lineLinked} />
+    </div>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: number; tone?: "good" | "bad" }) {
+  return (
+    <div className="card p-3 sm:p-4">
+      <p className="text-xs text-muted">{label}</p>
+      <p
+        className={`mt-1 whitespace-nowrap text-[15px] font-extrabold tabular-nums sm:text-xl ${
+          tone === "good" ? "text-emerald-700" : tone === "bad" ? "text-red-600" : ""
+        }`}
+      >
+        {yen(value)}
+      </p>
+    </div>
+  );
+}
+
+function Breakdown({ title, rows, byTitle }: { title: string; rows: [string, number][]; byTitle: Record<string, number> }) {
+  const entries = Object.entries(byTitle).sort((a, b) => b[1] - a[1]);
+  return (
+    <div>
+      <p className="mb-1 font-bold">{title}</p>
+      {rows.map(([k, v]) => (
+        <p key={k} className="flex justify-between text-muted">
+          <span>{k}</span>
+          <span className="tabular-nums">{yen(v)}</span>
+        </p>
+      ))}
+      <div className="mt-2 border-t border-black/5 pt-2">
+        {entries.length === 0 && <p className="text-muted">なし</p>}
+        {entries.map(([k, v]) => (
+          <p key={k} className="flex justify-between">
+            <span>{k}</span>
+            <span className="tabular-nums font-semibold">{yen(v)}</span>
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div className="space-y-4" aria-label="読み込み中">
+      <div className="grid grid-cols-3 gap-3">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="card h-20 animate-pulse" />
+        ))}
+      </div>
+      <div className="card h-64 animate-pulse" />
+      <div className="card h-64 animate-pulse" />
+    </div>
+  );
+}
