@@ -41,6 +41,9 @@ export interface RecurringItem {
   accountTitle: string;
   schedule: Schedule;
   active: boolean;
+  /** 行を入れたスプレッドシート（定期一覧から編集・削除するときに使う）と、その年 */
+  spreadsheetId?: string;
+  year?: number;
 }
 
 export const MAX_OCCURRENCES = 400;

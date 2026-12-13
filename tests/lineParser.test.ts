@@ -57,3 +57,43 @@ describe("amount", () => {
     expect(splitFields("家賃,家賃,定期,100,000")).toEqual(["家賃", "家賃", "定期", "100,000"]);
   });
 });
+
+describe("一括入力・LINE の定期", () => {
+  const text = [
+    "2026",
+    "1/1",
+    "定期支出、家賃、家賃、100,000",
+    "定期収入、給与、250000",
+    "臨時収入、売上、1000",
+    "支出、ご飯、食費、800",
+    "ご飯、食費、500",
+    "定期支出、通信費、家賃、9800、月初・月中",
+  ].join("\n");
+
+  it("定期支出・定期収入・臨時収入・（支出）を読み取る", () => {
+    const { entries, recurrings, errors } = parseLineText(text, opts);
+    expect(errors).toEqual([]);
+    expect(entries.map((e) => [e.content, e.accountTitle, e.incomeTemp, e.expense])).toEqual([
+      ["売上", "収入", "1000", "0"],
+      ["ご飯", "食費", "0", "800"],
+      ["ご飯", "食費", "0", "500"],
+    ]);
+    expect(recurrings.map((r) => [r.kind, r.content, r.accountTitle, r.amount])).toEqual([
+      ["expense", "家賃", "家賃", "100000"],
+      ["income", "給与", "定期収入", "250000"],
+      ["expense", "通信費", "家賃", "9800"],
+    ]);
+  });
+
+  it("定期は、その日付から毎月・月末、その年の12月まで（時期は末尾で指定）", () => {
+    const { recurrings } = parseLineText(text, opts);
+    expect(recurrings[0].schedule).toEqual({ type: "monthly", everyMonths: 1, timings: ["end"], startDate: "2026-01-01", endMonth: "2026-12" });
+    expect(recurrings[2].schedule).toMatchObject({ timings: ["start", "mid"] });
+  });
+
+  it("勘定科目が無い・時期が読めない行はエラー", () => {
+    const r = parseLineText("定期支出、ジム、健康費、5000\n定期支出、家賃、家賃、100000、毎週", opts);
+    expect(r.recurrings).toEqual([]);
+    expect(r.errors).toHaveLength(2);
+  });
+});

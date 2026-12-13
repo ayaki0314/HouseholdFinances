@@ -45,27 +45,6 @@ export function summarizeYear(months: MonthSummary[]) {
   return total;
 }
 
-/** output シートに書く表（仕様の並び順） */
-export function outputSheetValues(s: MonthSummary): (string | number)[][] {
-  const rows: (string | number)[][] = [
-    ["月", `${s.month}月`],
-    [],
-    ["収入（定期）の月計", s.incomeFixed],
-    ["収入（臨時）の月計", s.incomeTemp],
-    ["収入の合計", s.incomeTotal],
-    [],
-    ["支出（定期）の月計", s.expenseFixed],
-    ["支出の月計", s.expense],
-    ["支出の合計", s.expenseTotal],
-    [],
-    ["収入（定期も込み）", "勘定科目", "月計"],
-  ];
-  for (const [k, v] of Object.entries(s.incomeByTitle)) rows.push(["", k, v]);
-  rows.push([], ["支出（定期も込み）", "勘定科目", "月計"]);
-  for (const [k, v] of Object.entries(s.expenseByTitle).sort((a, b) => b[1] - a[1])) rows.push(["", k, v]);
-  return rows;
-}
-
 export const SPREADSHEET_NAME_RE = /^(\d{4})年家計簿_(.+)$/;
 
 export function spreadsheetName(year: number, userName: string) {

@@ -1,10 +1,11 @@
 import "server-only";
 import type { Auth } from "googleapis";
 import { nowJst } from "../date";
-import { pickFileForYear } from "../summary";
+import { allowedTitles, pickFileForYear } from "../summary";
 import type { SheetFile } from "../types";
 import { ensureFolder, importSharedSpreadsheet, listYearFiles } from "./drive";
 import type { Session } from "./session";
+import { addRecurringToSheet } from "./recurringService";
 import { appendEntries, createYearSpreadsheet } from "./sheets";
 import {
   completePendingShares,
@@ -13,8 +14,10 @@ import {
   getUser,
   inheritUserTitles,
   listPendingEntries,
+  listPendingRecurring,
   listPendingShares,
   removePendingEntries,
+  removePendingRecurring,
   upsertUser,
 } from "./store";
 
@@ -72,26 +75,35 @@ export async function prepareHome(session: Session, auth: Auth.OAuth2Client): Pr
   return { files, selected, importedShares, appliedLineEntries };
 }
 
-/** LINE で受け付けた入力を、その年の家計簿（無ければ作る）に追加する */
+/** 自分の家計簿を優先（共有されたものしか無ければそれ）。その年が無ければ作る */
+async function targetFor(session: Session, auth: Auth.OAuth2Client, folderId: string, files: SheetFile[], year: number) {
+  const candidates = files.filter((f) => f.year === year);
+  let target = candidates.find((f) => !f.shared) ?? candidates[0];
+  if (!target) {
+    const created = await createYearSpreadsheet(auth, folderId, year, session.name);
+    await inheritUserTitles(session.email, created.id);
+    target = { id: created.id, name: created.name, year, modifiedTime: new Date().toISOString(), shared: false };
+    files.push(target);
+  }
+  return target;
+}
+
+/** LINE で受け付けた入力（収支・定期）を、その年の家計簿（無ければ作る）に追加する */
 async function applyPendingEntries(session: Session, auth: Auth.OAuth2Client, folderId: string, files: SheetFile[]) {
-  const pending = await listPendingEntries(session.email);
-  if (!pending.length) return 0;
+  const [pending, pendingRecurring] = await Promise.all([listPendingEntries(session.email), listPendingRecurring(session.email)]);
+  if (!pending.length && !pendingRecurring.length) return 0;
+  const titles = await getAccountTitles(session.email);
+  const common = new Set(titles.common);
+  const rules = allowedTitles(titles.common, [], titles.user.map((u) => u.name));
+  let count = 0;
+
   const byYear = new Map<number, typeof pending>();
   for (const p of pending) {
     const y = Number(p.entry.date.slice(0, 4));
     byYear.set(y, [...(byYear.get(y) ?? []), p]);
   }
-  let count = 0;
   for (const [year, list] of byYear) {
-    // 自分の家計簿を優先（共有されたものしか無ければそれに入れる）
-    const candidates = files.filter((f) => f.year === year);
-    let target = candidates.find((f) => !f.shared) ?? candidates[0];
-    if (!target) {
-      const created = await createYearSpreadsheet(auth, folderId, year, session.name);
-      await inheritUserTitles(session.email, created.id);
-      target = { id: created.id, name: created.name, year, modifiedTime: new Date().toISOString(), shared: false };
-      files.push(target);
-    }
+    const target = await targetFor(session, auth, folderId, files, year);
     await appendEntries(
       auth,
       target.id,
@@ -106,8 +118,6 @@ async function applyPendingEntries(session: Session, auth: Auth.OAuth2Client, fo
       })),
     );
     // LINE で使った勘定科目のうち共通ではないものは、そのスプレッドシートの勘定科目に加える
-    const titles = await getAccountTitles(session.email);
-    const common = new Set(titles.common);
     await addSheetTitles(
       target.id,
       list.map((p) => p.entry.accountTitle).filter((t) => !common.has(t)),
@@ -115,5 +125,20 @@ async function applyPendingEntries(session: Session, auth: Auth.OAuth2Client, fo
     await removePendingEntries(list.map((p) => p.id));
     count += list.length;
   }
+
+  // 定期：行を金額つきで入れ、Firestore には内容と時期だけを残す。金額はここで消える
+  const doneRecurring: string[] = [];
+  for (const p of pendingRecurring) {
+    const year = Number(p.recurring.schedule.startDate.slice(0, 4));
+    try {
+      const target = await targetFor(session, auth, folderId, files, year);
+      await addRecurringToSheet(auth, target.id, session.email, year, p.recurring, rules.toRegister);
+      count++;
+    } catch (e) {
+      console.error("LINE の定期の反映に失敗", e);
+    }
+    doneRecurring.push(p.id);
+  }
+  await removePendingRecurring(doneRecurring);
   return count;
 }

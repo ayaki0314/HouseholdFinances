@@ -1,5 +1,6 @@
 import { normalizeAmount } from "./amount";
 import { toIso, nowJst, lastDayOfMonth } from "./date";
+import { parseSchedule, type RecurringKind, type Schedule, type Timing } from "./recurring";
 import type { NewEntry } from "./types";
 
 /**
@@ -13,8 +14,12 @@ import type { NewEntry } from "./types";
  *   田町駅と渋谷駅、交通費、209×2     ← 式もOK
  *   1月売上、臨時収入、1000           ← 収入（臨時）
  *   割り勘、食費、-500                ← マイナスもOK
- *
- * 定期の収入・支出は、スケジュール（何ヶ月毎・何週間毎など）が要るので、アプリの収支入力で登録する。
+ *   支出、内容、勘定科目、金額         ← 「支出」は省略できる（上の形と同じ）
+ *   臨時収入、内容、金額               ← 収入（臨時）
+ *   定期支出、内容、勘定科目、金額     ← 定期の支出。直前の日付から毎月・月末、その年の12月まで
+ *   定期収入、内容、金額               ← 定期の収入。同上
+ *   （定期は末尾に「月初」「月中」「月末」を足すと、その時期に入る。「月初・月末」のように複数も可）
+ * 何ヶ月毎・何週間毎などの細かい指定は、アプリの「定期一覧」で直せる。
  */
 
 export const TEMP_INCOME_KEYWORD = "臨時収入";
@@ -25,8 +30,19 @@ export const FIXED_INCOME_TITLE = "定期収入";
 
 export type ParsedEntry = NewEntry;
 
+/** 一括入力・LINE の「定期支出」「定期収入」の行（金額は保存先のスプレッドシートにだけ入る） */
+export interface ParsedRecurring {
+  kind: RecurringKind;
+  content: string;
+  /** 支出の勘定科目（収入は「定期収入」） */
+  accountTitle: string;
+  amount: string;
+  schedule: Schedule;
+}
+
 export interface ParseResult {
   entries: ParsedEntry[];
+  recurrings: ParsedRecurring[];
   errors: { line: string; reason: string }[];
 }
 
@@ -54,6 +70,7 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
   let month = today.month;
   let day = today.day;
   const entries: ParsedEntry[] = [];
+  const recurrings: ParsedRecurring[] = [];
   const errors: ParseResult["errors"] = [];
 
   for (const rawLine of text.split(/\r?\n/)) {
@@ -102,6 +119,49 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
       continue;
     }
 
+    // 定期支出、内容、勘定科目、金額［、月初・月中・月末］ ／ 定期収入、内容、金額［、…］
+    if ((fields[0] === "定期支出" && (fields.length === 4 || fields.length === 5)) || (fields[0] === "定期収入" && (fields.length === 3 || fields.length === 4))) {
+      const kind: RecurringKind = fields[0] === "定期支出" ? "expense" : "income";
+      const [, content, ...rest] = fields;
+      const title = kind === "expense" ? rest[0] : FIXED_INCOME_TITLE;
+      const amount = normalizeAmount(kind === "expense" ? rest[1] : rest[0]);
+      const timingText = kind === "expense" ? rest[2] : rest[1];
+      if (!amount) {
+        errors.push({ line: rawLine, reason: "金額が読み取れません" });
+        continue;
+      }
+      if (kind === "expense" && !opts.isValidTitle(title)) {
+        errors.push({ line: rawLine, reason: `勘定科目「${title}」は登録されていません` });
+        continue;
+      }
+      const timings = parseTimings(timingText);
+      if (!timings) {
+        errors.push({ line: rawLine, reason: "時期は「月初」「月中」「月末」で書いてください" });
+        continue;
+      }
+      try {
+        const schedule = parseSchedule({ type: "monthly", everyMonths: 1, timings, startDate: date, endMonth: `${year}-12` });
+        recurrings.push({ kind, content, accountTitle: title, amount, schedule });
+      } catch (e) {
+        errors.push({ line: rawLine, reason: (e as Error).message });
+      }
+      continue;
+    }
+
+    // 臨時収入、内容、金額
+    if (fields[0] === "臨時収入" && fields.length === 3) {
+      const amount = normalizeAmount(fields[2]);
+      if (!amount) {
+        errors.push({ line: rawLine, reason: "金額が読み取れません" });
+        continue;
+      }
+      entries.push(row({ content: fields[1], accountTitle: TEMP_INCOME_TITLE, date, incomeTemp: amount }));
+      continue;
+    }
+
+    // 支出、内容、勘定科目、金額（「支出」は省略できる）
+    if (fields[0] === "支出" && fields.length === 4) fields.shift();
+
     // 内容、勘定科目、金額
     if (fields.length === 3) {
       const [content, title, rawAmount] = fields;
@@ -125,7 +185,19 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
     errors.push({ line: rawLine, reason: "書き方が読み取れません（内容、勘定科目、金額）" });
   }
 
-  return { entries, errors };
+  return { entries, recurrings, errors };
+}
+
+/** 「月末」「月初・月中」などを Timing の配列に。省略は月末。読めなければ null */
+function parseTimings(text: string | undefined): Timing[] | null {
+  if (!text) return ["end"];
+  const map: Record<string, Timing> = { 月初: "start", 月中: "mid", 月末: "end" };
+  const out: Timing[] = [];
+  for (const part of text.split(/[・\/／+＋\s]+/).filter(Boolean)) {
+    if (!map[part]) return null;
+    if (!out.includes(map[part])) out.push(map[part]);
+  }
+  return out.length ? out : null;
 }
 
 function row(p: {

@@ -51,10 +51,8 @@ function monthRows(m: number): EntryWithValues[] {
 }
 
 export function demoData(): YearData {
-  const months: YearData["months"] = {};
-  for (let m = 1; m <= 12; m++) months[m] = m <= 12 ? monthRows(m) : [];
-  const summaries = Object.entries(months).map(([m, rows]) => summarizeMonth(Number(m), rows));
-  return { id: FILE.id, name: FILE.name, year: YEAR, months, summaries, total: summarizeYear(summaries) };
+  const summaries = Array.from({ length: 12 }, (_, i) => summarizeMonth(i + 1, monthRows(i + 1)));
+  return { id: FILE.id, name: FILE.name, year: YEAR, summaries, total: summarizeYear(summaries) };
 }
 
 export async function demoApi(path: string): Promise<unknown> {
@@ -67,7 +65,19 @@ export async function demoApi(path: string): Promise<unknown> {
     ];
     return { files, selected: FILE, importedShares: [], appliedLineEntries: 2 } satisfies HomeState;
   }
-  if (path.startsWith("/api/sheets/")) return demoData();
+  if (path.startsWith("/api/sheets/")) {
+    const m = Number(new URL(path, "http://demo").searchParams.get("month"));
+    return m >= 1 && m <= 12 ? { rows: monthRows(m) } : demoData();
+  }
+  if (path.startsWith("/api/recurring")) {
+    const schedule = { type: "monthly", everyMonths: 1, timings: ["end"], startDate: `${YEAR}-01-01`, endMonth: `${YEAR}-12` } as const;
+    return {
+      items: [
+        { id: "r1", email: "demo@example.com", no: 1, kind: "expense", content: "家賃", accountTitle: "家賃", schedule, active: true, spreadsheetId: "demo", year: YEAR },
+        { id: "r2", email: "demo@example.com", no: 2, kind: "income", content: "給与", accountTitle: "定期収入", schedule: { ...schedule, timings: ["start"] }, active: true, spreadsheetId: "demo", year: YEAR },
+      ],
+    };
+  }
   if (path.startsWith("/api/account-titles")) {
     const common = ["食費", "日用品", "交通費", "家賃", "水道光熱費", "通信費", "趣味費", "交際費", "医療費", "衣服費", "収入", "定期収入"];
     const user = [{ id: "u1", name: "ジム代" }];

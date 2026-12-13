@@ -1,9 +1,11 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "@/lib/client/api";
 import type { EntryWithValues } from "@/lib/client/types";
-import { WEEKDAYS, scheduleLabel, type RecurringItem, type Timing } from "@/lib/recurring";
+import Link from "next/link";
+import { AmountInput, DateInput, Err, Seg, TitleSelect } from "./formParts";
 import { Modal } from "./Modal";
+import { ScheduleFields, defaultScheduleForm, toSchedule } from "./ScheduleFields";
 
 const AMOUNT_FIELDS = [
   ["expense", "支出"],
@@ -14,7 +16,6 @@ const AMOUNT_FIELDS = [
 type AmountKey = (typeof AMOUNT_FIELDS)[number][0];
 
 const show = (v: string) => (v === "0" ? "" : v.replace(/^=/, ""));
-const formulaHint = (v: string) => (/[+\-*/×]/.test(v.replace(/^-/, "")) ? "式として保存します" : "");
 const pad = (n: number) => String(n).padStart(2, "0");
 
 interface Props {
@@ -52,36 +53,6 @@ export function EntryForm(props: Props) {
         {editing ? <EditBody {...props} editing={editing} /> : <AddBody {...props} />}
       </div>
     </Modal>
-  );
-}
-
-function Err({ text }: { text: string | null }) {
-  return text ? <p className="text-red-600">{text}</p> : null;
-}
-
-function AmountInput({ value, onChange, label = "金額" }: { value: string; onChange: (v: string) => void; label?: string }) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-semibold text-muted">{label}</span>
-      <input className="input tabular-nums" inputMode="decimal" placeholder="0" required value={value} onChange={(e) => onChange(e.target.value)} />
-      <span className="text-[10px] text-indigo-600">{formulaHint(value)}</span>
-    </label>
-  );
-}
-
-function TitleSelect({ titles, value, onChange }: { titles: string[]; value: string; onChange: (v: string) => void }) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-semibold text-muted">勘定科目</span>
-      <select className="input" required value={value} onChange={(e) => onChange(e.target.value)}>
-        {!titles.includes(value) && value && <option value={value}>{value}</option>}
-        {titles.map((t) => (
-          <option key={t} value={t}>
-            {t}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 
@@ -173,22 +144,7 @@ function SimpleForm({
   );
 }
 
-function DateInput({ value, onChange, year, label = "日付" }: { value: string; onChange: (v: string) => void; year: number; label?: string }) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-semibold text-muted">{label}</span>
-      <input className="input" type="date" required min={`${year}-01-01`} max={`${year}-12-31`} value={value} onChange={(e) => onChange(e.target.value)} />
-    </label>
-  );
-}
-
 // ---------- 定期 ----------
-const TIMINGS: [Timing, string][] = [
-  ["start", "月初（1日）"],
-  ["mid", "月中（15日）"],
-  ["end", "月末"],
-];
-
 function RecurringForm({
   spreadsheetId,
   year,
@@ -198,42 +154,24 @@ function RecurringForm({
   onClose,
 }: Done & { spreadsheetId: string; year: number; month: number; titles: string[] }) {
   const [kind, setKind] = useState<"expense" | "income">("expense");
-  const [cycle, setCycle] = useState<"monthly" | "weekly">("monthly");
-  const [startDate, setStartDate] = useState(defaultDate(year, month));
-  const [endMonth, setEndMonth] = useState(`${year}-12`);
-  const [everyMonths, setEveryMonths] = useState(1);
-  const [timings, setTimings] = useState<Timing[]>(["end"]);
-  const [everyWeeks, setEveryWeeks] = useState(1);
-  const [weekday, setWeekday] = useState(1);
+  const [schedule, setSchedule] = useState(() => defaultScheduleForm(defaultDate(year, month), year));
   const [accountTitle, setAccountTitle] = useState(titles[0] ?? "");
   const [content, setContent] = useState("");
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [items, setItems] = useState<RecurringItem[]>([]);
-
-  const loadItems = () =>
-    api<{ items?: RecurringItem[] }>("/api/recurring")
-      .then((r) => setItems(r.items ?? []))
-      .catch(() => undefined);
-  useEffect(() => {
-    loadItems();
-  }, []);
-
-  const toggle = (t: Timing) => setTimings((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const schedule =
-        cycle === "monthly"
-          ? { type: "monthly", everyMonths, timings, startDate, endMonth }
-          : { type: "weekly", everyWeeks, weekday, startDate, endMonth };
       await api(`/api/sheets/${spreadsheetId}/entries`, {
         method: "POST",
-        body: { mode: "recurring", recurring: { kind, content, accountTitle: kind === "expense" ? accountTitle : undefined, amount: amount.trim(), schedule } },
+        body: {
+          mode: "recurring",
+          recurring: { kind, content, accountTitle: kind === "expense" ? accountTitle : undefined, amount: amount.trim(), schedule: toSchedule(schedule) },
+        },
       });
       onSaved();
       onClose();
@@ -244,130 +182,25 @@ function RecurringForm({
     }
   }
 
-  async function removeItem(id: string) {
-    try {
-      await api("/api/recurring", { method: "DELETE", body: { id } });
-      loadItems();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
   return (
-    <div className="space-y-3">
-      <form onSubmit={save} className="space-y-3">
-        <Seg value={kind} onChange={setKind} options={[["expense", "支出"], ["income", "収入"]]} />
-        {kind === "expense" && <TitleSelect titles={titles} value={accountTitle} onChange={setAccountTitle} />}
-        <label className="block">
-          <span className="mb-1 block text-xs font-semibold text-muted">内容</span>
-          <input className="input" required placeholder={kind === "income" ? "例：給与" : "例：家賃"} value={content} onChange={(e) => setContent(e.target.value)} />
-        </label>
-        <AmountInput value={amount} onChange={setAmount} />
-
-        <Seg value={cycle} onChange={setCycle} options={[["monthly", "月毎"], ["weekly", "週毎"]]} />
-        {cycle === "monthly" ? (
-          <>
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold text-muted">何ヶ月毎か（1〜36）</span>
-              <select className="input" value={everyMonths} onChange={(e) => setEveryMonths(Number(e.target.value))}>
-                {Array.from({ length: 36 }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n === 1 ? "毎月" : `${n}ヶ月毎`}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <fieldset>
-              <legend className="mb-1 text-xs font-semibold text-muted">いつ入れるか（複数選べます）</legend>
-              <div className="flex flex-wrap gap-3">
-                {TIMINGS.map(([t, label]) => (
-                  <label key={t} className="flex items-center gap-1.5">
-                    <input type="checkbox" checked={timings.includes(t)} onChange={() => toggle(t)} />
-                    {label}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          </>
-        ) : (
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold text-muted">何週間毎か（1〜4）</span>
-              <select className="input" value={everyWeeks} onChange={(e) => setEveryWeeks(Number(e.target.value))}>
-                {[1, 2, 3, 4].map((n) => (
-                  <option key={n} value={n}>
-                    {n}週間毎
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold text-muted">曜日</span>
-              <select className="input" value={weekday} onChange={(e) => setWeekday(Number(e.target.value))}>
-                {WEEKDAYS.map((w, i) => (
-                  <option key={w} value={i}>
-                    {w}曜日
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-        <div className="grid grid-cols-2 gap-3">
-          <DateInput label="開始日" value={startDate} onChange={setStartDate} year={year} />
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-muted">終了の月（必須）</span>
-            <input className="input" type="month" required value={endMonth} min={startDate.slice(0, 7)} onChange={(e) => setEndMonth(e.target.value)} />
-          </label>
-        </div>
-        <p className="text-[11px] text-muted">
-          {kind === "income" ? "「収入（定期）」" : "「支出（定期）」"}に、{year}年の範囲で終了の月まで金額つきで入ります。
-          Firestore には内容と時期だけを保存し、金額は保存しません。通知にも金額は出ません。
-        </p>
-        <Err text={error} />
-        <button className="btn-primary w-full" disabled={busy || (cycle === "monthly" && !timings.length)}>
-          {busy ? "保存中…" : "定期を登録して入れる"}
-        </button>
-      </form>
-
-      {items.length > 0 && (
-        <div className="border-t border-black/5 pt-3">
-          <h3 className="mb-1 text-xs font-semibold text-muted">登録中の定期（月末の前日 15:00 に LINE へお知らせ）</h3>
-          <ul className="space-y-1">
-            {items.map((r) => (
-              <li key={r.id} className="flex items-center gap-2 rounded-xl bg-black/[0.03] px-3 py-2 text-xs">
-                <span className="min-w-0 flex-1">
-                  <b>{r.content}</b>（{r.kind === "income" ? "収入" : `支出・${r.accountTitle}`}）
-                  <br />
-                  <span className="text-muted">{scheduleLabel(r.schedule)}</span>
-                </span>
-                <button type="button" className="text-red-600" onClick={() => removeItem(r.id)}>
-                  削除
-                </button>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-1 text-[11px] text-muted">ここで削除するとお知らせは止まります。入れ済みの行は、一覧から行を選んで削除してください。</p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Seg<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: [T, string][] }) {
-  return (
-    <div className="grid gap-1 rounded-full bg-black/5 p-1" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
-      {options.map(([v, label]) => (
-        <button
-          key={v}
-          type="button"
-          onClick={() => onChange(v)}
-          className={`rounded-full px-2 py-1.5 text-xs font-semibold transition ${value === v ? "bg-white shadow text-indigo-700" : "text-muted"}`}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <form onSubmit={save} className="space-y-3">
+      <Seg value={kind} onChange={setKind} options={[["expense", "支出"], ["income", "収入"]]} />
+      {kind === "expense" && <TitleSelect titles={titles} value={accountTitle} onChange={setAccountTitle} />}
+      <label className="block">
+        <span className="mb-1 block text-xs font-semibold text-muted">内容</span>
+        <input className="input" required placeholder={kind === "income" ? "例：給与" : "例：家賃"} value={content} onChange={(e) => setContent(e.target.value)} />
+      </label>
+      <AmountInput value={amount} onChange={setAmount} />
+      <ScheduleFields value={schedule} onChange={setSchedule} year={year} />
+      <p className="text-[11px] text-muted">
+        {kind === "income" ? "「収入（定期）」" : "「支出（定期）」"}に、{year}年の範囲で終了の月まで金額つきで入ります。 Firestore には内容と時期だけを保存し、金額は保存しません。通知にも金額は出ません。
+        登録した定期の確認・編集・削除は <Link href="/recurring" className="underline">定期一覧</Link> から。
+      </p>
+      <Err text={error} />
+      <button className="btn-primary w-full" disabled={busy || (schedule.cycle === "monthly" && !schedule.timings.length)}>
+        {busy ? "保存中…" : "定期を登録して入れる"}
+      </button>
+    </form>
   );
 }
 
@@ -408,7 +241,16 @@ function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadsheetId: s
           onChange={(e) => setText(e.target.value)}
         />
       </label>
-      <p className="text-[11px] text-muted">1行に1件、「内容、勘定科目、金額」。日付や年の行も使えます。定期はここでは入れられません。</p>
+      <details className="text-[11px] text-muted">
+        <summary className="cursor-pointer">書き方</summary>
+        <pre className="mt-1 whitespace-pre-wrap rounded-xl bg-black/[0.03] p-2">{`1/1                              ← 日付（以降の行に使う）
+内容、勘定科目、金額              ← 支出（先頭に「支出、」を付けてもよい）
+臨時収入、内容、金額
+定期支出、内容、勘定科目、金額
+定期収入、内容、金額
+うち、内容、勘定科目、金額        ← 直前の支出から差し引く`}</pre>
+        定期は、その日付から毎月・月末に、その年の12月まで入ります（末尾に「月初」「月中」も書けます）。細かい変更は定期一覧で。
+      </details>
       <Err text={error} />
       {result && (
         <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
@@ -513,8 +355,8 @@ function EditBody({ onClose, onSaved, spreadsheetId, year, month, editing, title
         ))}
       </div>
       {fixed && (
-        <p className="text-[11px] text-muted">
-          定期の行です。内容を変えると登録中の定期にも反映され、削除すると登録中の定期（Firestore）も一緒に削除され、月末前日のお知らせにも含まれなくなります。
+        <p className="rounded-xl bg-indigo-50 p-2 text-[11px] text-indigo-900">
+          定期の行です。登録中の定期の行は、<Link href="/recurring" className="font-semibold underline">定期一覧</Link>から編集・削除してください。
         </p>
       )}
       <Err text={error} />

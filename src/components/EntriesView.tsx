@@ -18,6 +18,8 @@ export function EntriesView() {
   const initialMonth = Number(sp.get("month"));
   const [me, setMe] = useState<Me | null>(null);
   const [data, setData] = useState<YearData | null>(null);
+  /** 開いている月の input の行（月を選んだときだけ読む） */
+  const [loadedRows, setLoadedRows] = useState<{ month: number; rows: EntryWithValues[] } | null>(null);
   const [month, setMonth] = useState<number | null>(initialMonth >= 1 && initialMonth <= 12 ? initialMonth : null);
   const [editing, setEditing] = useState<EntryWithValues | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -39,6 +41,16 @@ export function EntriesView() {
       .catch((e) => (e instanceof ApiError && e.status === 401 ? router.replace("/") : setError(e.message)));
   }, [params, router]);
   useEffect(load, [load]);
+
+  const loadRows = useCallback(() => {
+    if (!params || !month) return;
+    api<{ rows: EntryWithValues[] }>(`/api/sheets/${params.id}?month=${month}`)
+      .then((r) => setLoadedRows({ month, rows: r.rows }))
+      .catch((e) => (e instanceof ApiError && e.status === 401 ? router.replace("/") : setError(e.message)));
+  }, [params, month, router]);
+  useEffect(loadRows, [loadRows]);
+  // 月を切り替えた直後は、前の月の行を出さない
+  const rows = month && loadedRows?.month === month ? loadedRows.rows : null;
 
   const year = data?.year ?? params?.year ?? new Date().getFullYear();
 
@@ -82,14 +94,14 @@ export function EntriesView() {
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
         {error && <p className="mb-3 rounded-2xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-        {!data ? (
+        {!data || (month && !rows) ? (
           <div className="card h-96 animate-pulse" aria-label="読み込み中" />
         ) : (
           <AnimatePresence mode="wait">
             {month ? (
               <motion.div key={`m${month}`} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
                 <MonthDetail
-                  rows={data.months[month] ?? []}
+                  rows={rows ?? []}
                   onSelect={(r) => {
                     setEditing(r);
                     setFormOpen(true);
@@ -111,6 +123,7 @@ export function EntriesView() {
           onClose={() => setFormOpen(false)}
           onSaved={() => {
             load();
+            loadRows();
             reloadTitles();
           }}
           spreadsheetId={params.id}
@@ -140,7 +153,7 @@ function MonthList({ data, onSelect }: { data: YearData; onSelect: (m: number) =
           >
             <div className="mb-2 flex items-baseline justify-between">
               <span className="text-lg font-extrabold">{s.month}月</span>
-              <span className="text-xs text-muted">{(data.months[s.month] ?? []).length}件 ›</span>
+              <span className="text-xs text-muted">›</span>
             </div>
             <p className="flex justify-between text-sm">
               <span className="text-muted">収入</span>

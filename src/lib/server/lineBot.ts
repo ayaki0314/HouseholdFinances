@@ -1,10 +1,12 @@
 import "server-only";
 import { amountValue } from "../amount";
+import { scheduleLabel } from "../recurring";
 import { looksLikeEntryText, parseLineText, type ParsedEntry } from "../lineParser";
 import { env } from "./env";
 import { ENTRY_HOWTO, recurringListText, reply, yen } from "./line";
 import {
   addPendingEntries,
+  addPendingRecurring,
   findUserByLineId,
   getAccountTitles,
   linkLineByCode,
@@ -60,14 +62,17 @@ export async function handleLineText(lineUserId: string, text: string, replyToke
 
   if (looksLikeEntryText(t)) {
     const titles = titleSet(await getAccountTitles(user.email));
-    const { entries, errors } = parseLineText(t, { isValidTitle: (x) => titles.has(x) });
-    if (entries.length) {
-      await addPendingEntries(user.email, entries);
-    }
+    const { entries, recurrings, errors } = parseLineText(t, { isValidTitle: (x) => titles.has(x) });
+    if (entries.length) await addPendingEntries(user.email, entries);
+    if (recurrings.length) await addPendingRecurring(user.email, recurrings);
     const lines: string[] = [];
-    if (entries.length) {
-      lines.push(`${entries.length}件を受け付けました。`);
+    const count = entries.length + recurrings.length;
+    if (count) {
+      lines.push(`${count}件を受け付けました。`);
       for (const e of entries) lines.push(`${e.date.slice(5).replace("-", "/")} ${e.content}（${e.accountTitle}） ${entryLabel(e)}`);
+      for (const r of recurrings) {
+        lines.push(`定期${r.kind === "income" ? "収入" : "支出"} ${r.content} ${yen(amountValue(r.amount))}（${scheduleLabel(r.schedule)}）`);
+      }
       lines.push("", SAVED_NOTE);
     }
     if (errors.length) {

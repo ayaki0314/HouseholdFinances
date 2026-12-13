@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addDaysIso, endOfMonthIso, isLastDayOfMonth, nextMonthSameDay, nowJst, todayIso } from "../src/lib/date";
-import { pickFileForYear, outputSheetValues, summarizeMonth, yearOfName } from "../src/lib/summary";
+import { pickFileForYear, summarizeMonth, yearOfName } from "../src/lib/summary";
 import { amountValue, evaluate, normalizeAmount, safeText } from "../src/lib/amount";
 import { parseLineText } from "../src/lib/lineParser";
 import type { EntryWithValues } from "../src/lib/types";
@@ -82,7 +82,6 @@ describe("summarizeMonth", () => {
     expect(s.expenseByTitle).toEqual({ 食費: 500, 家賃: 100000 });
     expect(s.expenseTotal).toBe(100500);
     expect(s.incomeTotal).toBe(3000);
-    expect(outputSheetValues(s)[4]).toEqual(["収入の合計", 3000]);
   });
 });
 
@@ -96,7 +95,7 @@ describe("LINE の解析（境界）", () => {
   it("「うち」の前に支出が無いとエラー", () => {
     expect(parseLineText("うち、タバコ、趣味費、640", opts).errors).toHaveLength(1);
   });
-  it("LINE からは定期を入れられない（4項目はエラー、定期収入の語も使えない）", () => {
+  it("旧書式「内容、勘定科目、定期、金額」と、定期収入を科目に書く旧書式は使えない", () => {
     const r = parseLineText("家賃、家賃、定期、100,000", opts);
     expect(r.entries).toEqual([]);
     expect(r.errors).toHaveLength(1);

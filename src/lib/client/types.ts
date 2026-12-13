@@ -19,7 +19,6 @@ export interface YearData {
   id: string;
   name: string;
   year: number;
-  months: Record<number, EntryWithValues[]>;
   summaries: MonthSummary[];
   total: {
     incomeTotal: number;

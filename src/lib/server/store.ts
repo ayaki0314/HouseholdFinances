@@ -2,7 +2,7 @@ import "server-only";
 import { FieldValue } from "firebase-admin/firestore";
 import { createHash, randomInt } from "node:crypto";
 import { COL, db } from "./firebase";
-import type { ParsedEntry } from "../lineParser";
+import type { ParsedEntry, ParsedRecurring } from "../lineParser";
 import type { EntryRow } from "../types";
 import type { RecurringItem, RecurringKind } from "../recurring";
 import { amountValue } from "../amount";
@@ -243,7 +243,7 @@ export async function listAllActiveRecurring(): Promise<RecurringItem[]> {
 
 export async function addRecurring(
   email: string,
-  r: Pick<RecurringItem, "kind" | "content" | "accountTitle" | "schedule">,
+  r: Pick<RecurringItem, "kind" | "content" | "accountTitle" | "schedule" | "spreadsheetId" | "year">,
 ) {
   const all = await listRecurring(email, false);
   const no = all.reduce((m, x) => Math.max(m, x.no), 0) + 1;
@@ -257,6 +257,8 @@ export async function addRecurring(
       content: r.content,
       accountTitle: r.accountTitle,
       schedule: r.schedule,
+      spreadsheetId: r.spreadsheetId,
+      year: r.year,
       active: true,
       createdAt: FieldValue.serverTimestamp(),
     });
@@ -270,38 +272,32 @@ export async function deactivateRecurring(ids: string[]) {
   await batch.commit();
 }
 
+/** 自分の定期を 1 件取り出す */
+export async function getRecurring(email: string, id: string): Promise<RecurringItem> {
+  const snap = await db().collection(COL.recurringExpenses).doc(id).get();
+  if (!snap.exists || snap.get("email") !== emailKey(email)) throw new Error("定期が見つかりません");
+  return { id, ...(snap.data() as Omit<RecurringItem, "id">) };
+}
+
+export async function updateRecurring(
+  email: string,
+  id: string,
+  patch: Partial<Pick<RecurringItem, "content" | "accountTitle" | "schedule" | "spreadsheetId" | "year">>,
+) {
+  await getRecurring(email, id);
+  await db().collection(COL.recurringExpenses).doc(id).update(patch);
+}
+
 /** 自分の定期を 1 件消す（Firestore から削除。通知にも含まれなくなる） */
 export async function deleteRecurring(email: string, id: string) {
-  const ref = db().collection(COL.recurringExpenses).doc(id);
-  const snap = await ref.get();
-  if (!snap.exists || snap.get("email") !== emailKey(email)) throw new Error("定期が見つかりません");
-  await ref.delete();
+  await getRecurring(email, id);
+  await db().collection(COL.recurringExpenses).doc(id).delete();
 }
 
-/** スプレッドシートの定期の行（収入（定期）・支出（定期））に対応する定期を探す */
-async function matchRecurring(email: string, kind: RecurringKind, content: string, accountTitle: string) {
+/** スプレッドシートの定期の行（収入（定期）・支出（定期））に対応する、登録中の定期を探す */
+export async function findRecurringForRow(email: string, kind: RecurringKind, content: string, accountTitle: string) {
   const all = await listRecurring(email, false);
   return all.filter((r) => r.kind === kind && r.content === content && r.accountTitle === accountTitle);
-}
-
-/** 収支入力で定期の行を削除したら、対応する定期も Firestore から消す */
-export async function deleteRecurringForRow(email: string, kind: RecurringKind, content: string, accountTitle: string) {
-  const hit = await matchRecurring(email, kind, content, accountTitle);
-  await Promise.all(hit.map((r) => db().collection(COL.recurringExpenses).doc(r.id).delete()));
-  return hit.length;
-}
-
-/** 収支入力で定期の行の内容・勘定科目を直したら、対応する定期も直す */
-export async function updateRecurringForRow(
-  email: string,
-  kind: RecurringKind,
-  before: { content: string; accountTitle: string },
-  after: { content: string; accountTitle: string },
-) {
-  const hit = await matchRecurring(email, kind, before.content, before.accountTitle);
-  await Promise.all(
-    hit.map((r) => db().collection(COL.recurringExpenses).doc(r.id).update({ content: after.content, accountTitle: after.accountTitle })),
-  );
 }
 
 // ---------- pending entries (LINE) ----------
@@ -348,20 +344,57 @@ export async function removePendingEntries(ids: string[]) {
   await batch.commit();
 }
 
-// ---------- ledger ----------
-/** シートのある月の内容で、通知用の記録を作り直す */
-export async function rebuildLedger(spreadsheetId: string, month: number, rows: EntryRow[]) {
-  const col = db().collection(COL.ledger);
-  const old = await col.where("spreadsheetId", "==", spreadsheetId).get();
+// ---------- pending recurring (LINE) ----------
+export interface PendingRecurring {
+  id: string;
+  email: string;
+  recurring: ParsedRecurring;
+}
+
+export async function addPendingRecurring(email: string, items: ParsedRecurring[]) {
   const batch = db().batch();
-  old.docs.filter((d) => d.get("month") === month).forEach((d) => batch.delete(d.ref));
-  for (const r of rows) {
-    // 定期の金額は通知にも使わないので、通常の支出だけを記録する
-    const expense = amountValue(r.expense);
-    if (!r.date || expense === 0) continue;
-    batch.set(col.doc(), { spreadsheetId, pendingId: null, month, date: r.date, accountTitle: r.accountTitle, expense });
+  for (const recurring of items) {
+    batch.set(db().collection(COL.pendingRecurring).doc(), { email: emailKey(email), recurring, createdAt: FieldValue.serverTimestamp() });
   }
   await batch.commit();
+}
+
+export async function listPendingRecurring(email: string): Promise<PendingRecurring[]> {
+  const q = await db().collection(COL.pendingRecurring).where("email", "==", emailKey(email)).get();
+  return q.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PendingRecurring, "id">) }));
+}
+
+export async function removePendingRecurring(ids: string[]) {
+  if (!ids.length) return;
+  const batch = db().batch();
+  ids.forEach((id) => batch.delete(db().collection(COL.pendingRecurring).doc(id)));
+  await batch.commit();
+}
+
+// ---------- ledger（週間通知用。日付・勘定科目・通常の支出額だけ。定期の金額は入れない） ----------
+export async function ledgerAdd(spreadsheetId: string, entries: Pick<EntryRow, "date" | "accountTitle" | "expense">[]) {
+  const rows = entries
+    .map((e) => ({ date: e.date, accountTitle: e.accountTitle, expense: amountValue(e.expense) }))
+    .filter((e) => e.date && e.expense !== 0);
+  if (!rows.length) return;
+  const col = db().collection(COL.ledger);
+  const batch = db().batch();
+  for (const r of rows) {
+    batch.set(col.doc(), { spreadsheetId, pendingId: null, month: Number(r.date.slice(5, 7)), ...r });
+  }
+  await batch.commit();
+}
+
+/** 変更前の行に対応する記録を 1 件外す（同じ日・科目・金額の記録のうち 1 件） */
+export async function ledgerRemove(spreadsheetId: string, row: { date: string; accountTitle: string; values: { expense: number } }) {
+  if (!row.date || row.values.expense === 0) return;
+  const q = await db()
+    .collection(COL.ledger)
+    .where("spreadsheetId", "==", spreadsheetId)
+    .where("date", "==", row.date)
+    .get();
+  const hit = q.docs.find((d) => d.get("accountTitle") === row.accountTitle && d.get("expense") === row.values.expense);
+  if (hit) await hit.ref.delete();
 }
 
 export async function ledgerBetween(

@@ -1,19 +1,13 @@
 import type { NextRequest } from "next/server";
 import { parseLineText } from "@/lib/lineParser";
-import { MAX_OCCURRENCES, occurrences, parseSchedule } from "@/lib/recurring";
+import { parseSchedule } from "@/lib/recurring";
 import { fileName } from "@/lib/server/drive";
 import { requireGoogle } from "@/lib/server/google";
 import { BadRequest, handleWithValidation, json } from "@/lib/server/http";
-import { appendEntries, deleteEntry, readMonth, updateEntry } from "@/lib/server/sheets";
-import {
-  addRecurring,
-  addSheetTitles,
-  deleteRecurringForRow,
-  getAccountTitles,
-  getSheetTitles,
-  updateRecurringForRow,
-} from "@/lib/server/store";
-import { parseEntryBody, parseRecurringBody, parseSimpleEntry, recurringEntry } from "@/lib/server/validate";
+import { addRecurringToSheet } from "@/lib/server/recurringService";
+import { appendEntries, deleteEntry, readMonthFull, rowOf, updateEntry } from "@/lib/server/sheets";
+import { addSheetTitles, findRecurringForRow, getAccountTitles, getSheetTitles } from "@/lib/server/store";
+import { parseEntryBody, parseRecurringBody, parseSimpleEntry } from "@/lib/server/validate";
 import { allowedTitles, yearOfName } from "@/lib/summary";
 
 async function context(ctx: RouteContext<"/api/sheets/[id]/entries">) {
@@ -48,15 +42,26 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]
     if (body.mode === "bulk") {
       const text = String(body.text ?? "");
       if (!text.trim()) throw new BadRequest("テキストを貼り付けてください");
-      const { entries, errors } = parseLineText(text, { isValidTitle: (t) => titles.has(t) });
-      const wrongYear = entries.filter((e) => Number(e.date.slice(0, 4)) !== year);
+      const { entries, recurrings, errors } = parseLineText(text, { isValidTitle: (t) => titles.has(t) });
       const ok = entries.filter((e) => Number(e.date.slice(0, 4)) === year);
-      const all = [...errors, ...wrongYear.map((e) => ({ line: `${e.date} ${e.content}`, reason: `${year}年のスプレッドシートには入れられません` }))];
+      const all = [
+        ...errors,
+        ...entries.filter((e) => Number(e.date.slice(0, 4)) !== year).map((e) => ({ line: `${e.date} ${e.content}`, reason: `${year}年のスプレッドシートには入れられません` })),
+      ];
       if (ok.length) {
         await appendEntries(auth, id, ok);
         for (const e of ok) await addSheetTitles(id, rules.toRegister(e.accountTitle));
       }
-      return json({ ok: true, added: ok.length, errors: all });
+      let addedRecurring = 0;
+      for (const r of recurrings) {
+        try {
+          await addRecurringToSheet(auth, id, session.email, year, r, rules.toRegister);
+          addedRecurring++;
+        } catch (e) {
+          all.push({ line: `定期 ${r.content}`, reason: (e as Error).message });
+        }
+      }
+      return json({ ok: true, added: ok.length + addedRecurring, errors: all });
     }
 
     if (body.mode === "recurring") {
@@ -67,13 +72,7 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]
       } catch (e) {
         throw new BadRequest((e as Error).message);
       }
-      const dates = occurrences(schedule, year);
-      if (!dates.length) throw new BadRequest(`${year}年の中に入れられる日付がありません（開始日・終了の月を確認してください）`);
-      if (dates.length > MAX_OCCURRENCES) throw new BadRequest(`一度に入れられるのは ${MAX_OCCURRENCES} 件までです`);
-      // スプレッドシートには金額つきで入れ、Firestore には金額を入れずに内容と日付だけ保存する
-      await appendEntries(auth, id, dates.map((d) => recurringEntry(r.kind, d, r.content, r.accountTitle, r.amount)));
-      if (r.kind === "expense") await addSheetTitles(id, rules.toRegister(r.accountTitle));
-      await addRecurring(session.email, { kind: r.kind, content: r.content, accountTitle: r.accountTitle, schedule });
+      const dates = await addRecurringToSheet(auth, id, session.email, year, { ...r, schedule }, rules.toRegister);
       return json({ ok: true, added: dates.length, first: dates[0], last: dates[dates.length - 1] });
     }
 
@@ -92,8 +91,15 @@ function fixedKind(r: { incomeFixed: string; expenseFixed: string }): "income" |
   return null;
 }
 
-async function rowOf(auth: Awaited<ReturnType<typeof context>>["auth"], id: string, month: number, no: number) {
-  return (await readMonth(auth, id, month)).find((r) => r.no === no);
+/** 定期の一覧に登録されている行は、収支入力ではなく「定期一覧」から編集・削除する */
+async function assertNotRegisteredRecurring(
+  email: string,
+  r: { incomeFixed: string; expenseFixed: string; content: string; accountTitle: string },
+) {
+  const kind = fixedKind(r);
+  if (kind && (await findRecurringForRow(email, kind, r.content, r.accountTitle)).length) {
+    throw new BadRequest("定期の行です。「定期一覧」から編集・削除してください");
+  }
 }
 
 export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]/entries">) {
@@ -102,14 +108,12 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/sheets/[id
     const body = await req.json();
     const { month, no } = monthNo(body);
     const entry = parseEntryBody(body.entry, titles, year);
-    const before = await rowOf(auth, id, month, no);
-    await updateEntry(auth, id, month, no, entry);
+    const rows = await readMonthFull(auth, id, month);
+    const before = rowOf(rows, no);
+    if (!before) throw new BadRequest(`No.${no} の行が見つかりません`);
+    await assertNotRegisteredRecurring(session.email, before);
+    await updateEntry(auth, id, month, no, entry, rows);
     await addSheetTitles(id, rules.toRegister(entry.accountTitle));
-    // 定期の行の内容・勘定科目を直したら、Firestore の定期も合わせる
-    const kind = before && fixedKind(before);
-    if (before && kind && (before.content !== entry.content || before.accountTitle !== entry.accountTitle)) {
-      await updateRecurringForRow(session.email, kind, before, entry);
-    }
     return json({ ok: true });
   });
 }
@@ -118,11 +122,11 @@ export async function DELETE(req: NextRequest, ctx: RouteContext<"/api/sheets/[i
   return handleWithValidation(async () => {
     const { id, session, auth } = await context(ctx);
     const { month, no } = monthNo(await req.json());
-    const before = await rowOf(auth, id, month, no);
-    await deleteEntry(auth, id, month, no);
-    // 定期の行を消したら、Firestore の定期も削除する（月末の通知にも含まれなくなる）
-    const kind = before && fixedKind(before);
-    if (before && kind) await deleteRecurringForRow(session.email, kind, before.content, before.accountTitle);
+    const rows = await readMonthFull(auth, id, month);
+    const before = rowOf(rows, no);
+    if (!before) throw new BadRequest(`No.${no} の行が見つかりません`);
+    await assertNotRegisteredRecurring(session.email, before);
+    await deleteEntry(auth, id, month, no, rows);
     return json({ ok: true });
   });
 }

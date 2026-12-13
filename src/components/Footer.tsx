@@ -5,7 +5,7 @@ import { api } from "@/lib/client/api";
 import { Modal } from "./Modal";
 import { AccountTitlesDialog } from "./AccountTitlesDialog";
 
-/** ログイン後に常時表示するフッター：収支入力／データ共有／LINE連携／勘定科目／ログアウト */
+/** ログイン後に常時表示するフッター：収支入力／定期一覧／データ共有／LINE連携／勘定科目／ログアウト */
 export function Footer({
   year,
   spreadsheetId,
@@ -28,11 +28,14 @@ export function Footer({
 
   const entriesHref = spreadsheetId ? `/entries?id=${encodeURIComponent(spreadsheetId)}&year=${year ?? ""}` : "/entries";
 
+  const recurringHref = spreadsheetId ? `/recurring?id=${encodeURIComponent(spreadsheetId)}` : "/recurring";
+
   return (
     <>
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-        <div className="mx-auto grid max-w-3xl grid-cols-5 text-[11px] font-semibold text-muted">
+        <div className="mx-auto grid max-w-3xl grid-cols-6 text-[10px] font-semibold text-muted">
           <FooterItem href={entriesHref} icon="✏️" label="収支入力" />
+          <FooterItem href={recurringHref} icon="🔁" label="定期一覧" />
           <FooterItem onClick={() => setDialog("share")} icon="🤝" label="データ共有" />
           <FooterItem onClick={() => setDialog("line")} icon="💬" label={lineLinked ? "LINE連携済" : "LINE連携"} />
           <FooterItem onClick={() => setDialog("titles")} icon="🏷️" label="勘定科目" />
