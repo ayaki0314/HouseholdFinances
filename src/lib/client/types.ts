@@ -10,9 +10,11 @@ export interface Me {
 
 export interface HomeState {
   files: SheetFile[];
-  selected: SheetFile;
+  selected: SheetFile | null;
   importedShares: string[];
   appliedLineEntries: number;
+  /** スプレッドシートが 1 つも無い（新しく作るか確かめる） */
+  needsCreate?: boolean;
 }
 
 export interface YearData {

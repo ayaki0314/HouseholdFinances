@@ -17,25 +17,51 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
   const [openMonth, setOpenMonth] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [askCreate, setAskCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) window.location.replace("/");
     else setError((e as Error).message);
   }, []);
 
-  useEffect(() => {
-    api<HomeState>("/api/home", { method: "POST" })
-      .then((h) => {
+  const loadHome = useCallback(
+    (create: boolean) =>
+      api<HomeState>("/api/home", { method: "POST", body: create ? { create: true } : undefined }).then((h) => {
         setHome(h);
+        // スプレッドシートが 1 つも無いときは、作るかどうかを確かめる
+        setAskCreate(Boolean(h.needsCreate));
         // 収支入力画面から戻ったときは、その年を表示する
         setFile(h.files.find((f) => f.id === initialId) ?? h.selected);
         const notes = [];
         if (h.importedShares.length) notes.push(`共有された「${h.importedShares.join("」「")}」を追加しました。`);
         if (h.appliedLineEntries) notes.push(`LINE で受け付けた ${h.appliedLineEntries} 件を反映しました。`);
         if (notes.length) setNotice(notes.join(" "));
-      })
-      .catch(fail);
-  }, [fail, initialId]);
+      }),
+    [initialId],
+  );
+
+  useEffect(() => {
+    loadHome(false).catch(fail);
+  }, [loadHome, fail]);
+
+  async function createFirstSheet() {
+    setCreating(true);
+    try {
+      await loadHome(true);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  /** 作らずに保留：ログアウトして、ログイン画面に戻る */
+  async function holdCreate() {
+    setCreating(true);
+    await api("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    window.location.replace("/");
+  }
 
   useEffect(() => {
     if (!file) return;
@@ -211,7 +237,7 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
                   setDeleting(true);
                   try {
                     await api(`/api/sheets/${file.id}`, { method: "DELETE" });
-                    // 開き直して、残りのスプレッドシート（1 枚も無ければ新しい空の家計簿）を表示する
+                    // 開き直して、残りのスプレッドシートを表示する（1 枚も無ければ、作るかどうかを確かめる）
                     window.location.replace("/");
                   } catch (e) {
                     setDeleting(false);
@@ -225,6 +251,21 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={askCreate} onClose={() => !creating && holdCreate()} title="家計簿を作成しますか？">
+        <div className="space-y-3 text-sm">
+          <p>スプレッドシートの家計簿がまだありません。</p>
+          <p className="text-xs text-muted">「作成する」を選ぶと、ドライブの HouseholdFinances フォルダに、今年の家計簿を新しく作ります。「保留」を選ぶと、何も作らずにログイン画面へ戻ります。</p>
+          <div className="flex gap-2">
+            <button className="btn-ghost flex-1" onClick={holdCreate} disabled={creating}>
+              保留
+            </button>
+            <button className="btn-primary flex-1" onClick={createFirstSheet} disabled={creating}>
+              {creating ? "処理中…" : "作成する"}
+            </button>
+          </div>
+        </div>
       </Modal>
 
       <Footer year={file?.year} spreadsheetId={file?.id} spreadsheetName={file?.name} lineLinked={me.lineLinked} />

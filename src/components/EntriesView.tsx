@@ -1,7 +1,7 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, yen } from "@/lib/client/api";
 import type { EntryWithValues, Me, YearData } from "@/lib/client/types";
 import { useAccountTitles } from "./AccountTitlesDialog";
@@ -54,6 +54,32 @@ export function EntriesView() {
   const rows = month && loadedRows?.month === month ? loadedRows.rows : null;
 
   const year = data?.year ?? params?.year ?? new Date().getFullYear();
+
+  /** フッターの「収支追加」：月を開いていなければ今月（その年でなければ 1 月）を開いて、追加の入力を出す */
+  const openAdd = useCallback(() => {
+    const now = new Date();
+    const target = month ?? (year === now.getFullYear() ? now.getMonth() + 1 : 1);
+    if (!month) {
+      setMonth(target);
+      const url = new URL(window.location.href);
+      url.searchParams.set("month", String(target));
+      window.history.replaceState(null, "", url);
+    }
+    setEditing(null);
+    setFormOpen(true);
+  }, [month, year]);
+
+  // /entries?add=1 で来たとき（他の画面のフッターから）は、読み込めたら追加の入力を開く
+  const wantAdd = sp.get("add") === "1";
+  const addDone = useRef(false);
+  useEffect(() => {
+    if (!wantAdd || addDone.current || !data) return;
+    addDone.current = true;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("add");
+    window.history.replaceState(null, "", url);
+    openAdd();
+  }, [wantAdd, data, openAdd]);
 
   function selectMonth(m: number | null) {
     setMonth(m);
@@ -133,7 +159,7 @@ export function EntriesView() {
           titles={titles}
         />
       )}
-      <Footer year={year} spreadsheetId={params?.id} spreadsheetName={data?.name} lineLinked={me?.lineLinked} />
+      <Footer year={year} spreadsheetId={params?.id} spreadsheetName={data?.name} lineLinked={me?.lineLinked} onAdd={openAdd} />
     </div>
   );
 }

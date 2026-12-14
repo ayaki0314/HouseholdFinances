@@ -4,15 +4,13 @@ import { nowJst } from "../date";
 import { expenseTitleList } from "../sheetFormulas";
 import { allowedTitles, pickFileForYear } from "../summary";
 import type { SheetFile } from "../types";
-import { ensureFolder, findMissingFileIds, importSharedSpreadsheet, listYearFiles } from "./drive";
+import { ensureFolder, importSharedSpreadsheet, listYearFiles } from "./drive";
 import type { Session } from "./session";
 import { startMonthOf } from "../recurring";
 import { addRecurringToSheet } from "./recurringService";
 import { appendEntries, createYearSpreadsheet } from "./sheets";
 import {
   completePendingShares,
-  deleteRecurringByIds,
-  listRawRecurring,
   addSheetTitles,
   getAccountTitles,
   getUser,
@@ -27,19 +25,22 @@ import {
 
 export interface HomeState {
   files: SheetFile[];
-  selected: SheetFile;
+  /** 開くスプレッドシート。1 つも無くて、まだ作っていないときは null */
+  selected: SheetFile | null;
   importedShares: string[];
   appliedLineEntries: number;
+  /** スプレッドシートが 1 つも無い。画面で「新しく作るか」を確かめてから、create: true で呼び直す */
+  needsCreate?: boolean;
 }
 
 /**
  * ログイン後の HOME 初期表示の準備。
  * ① 共有待ちがあれば、共有されたスプレッドシートを HouseholdFinances フォルダに入れる
  * ②③ 今年（無ければ今年に一番近い年）の家計簿を選ぶ。同名なら更新日時が最新のもの
- * ④ 1 つも無ければ今年の家計簿を作る
+ * ④ 1 つも無ければ、作るかどうかを画面で確かめる（opts.create が true のときだけ今年の家計簿を作る）
  * ＋ LINE から届いた未反映の入力をシートに書き込む
  */
-export async function prepareHome(session: Session, auth: Auth.OAuth2Client): Promise<HomeState> {
+export async function prepareHome(session: Session, auth: Auth.OAuth2Client, opts: { create?: boolean } = {}): Promise<HomeState> {
   const user = await getUser(session.email);
   const folderId = await ensureFolder(auth, user?.folderId);
 
@@ -58,10 +59,13 @@ export async function prepareHome(session: Session, auth: Auth.OAuth2Client): Pr
     else if (done.length) await completePendingShares(session.email, done).then(() => upsertUser(session.email, { sharePending: true }));
   }
 
-  await removeOrphanRecurring(session.email, auth);
-
   let files = await listYearFiles(auth, folderId);
   const thisYear = nowJst().year;
+  if (!files.length && !opts.create) {
+    // 作るかどうかは、画面で確かめてから。LINE の未反映分は、作ったあとに書き込む
+    await upsertUser(session.email, { name: session.name, folderId, registered: true, spreadsheetIds: [] });
+    return { files: [], selected: null, importedShares, appliedLineEntries: 0, needsCreate: true };
+  }
   if (!files.length) {
     const created = await createYearSpreadsheet(auth, folderId, thisYear, session.name, await newSheetTitles(session.email));
     await inheritUserTitles(session.email, created.id);
@@ -71,7 +75,7 @@ export async function prepareHome(session: Session, auth: Auth.OAuth2Client): Pr
   const appliedLineEntries = await applyPendingEntries(session, auth, folderId, files);
   if (appliedLineEntries) files = await listYearFiles(auth, folderId);
 
-  const selected = pickFileForYear(files, thisYear)!;
+  const selected = pickFileForYear(files, thisYear);
   await upsertUser(session.email, {
     name: session.name,
     folderId,
@@ -79,20 +83,6 @@ export async function prepareHome(session: Session, auth: Auth.OAuth2Client): Pr
     spreadsheetIds: files.map((f) => f.id),
   });
   return { files, selected, importedShares, appliedLineEntries };
-}
-
-/**
- * ログインのたびに、定期に保存しているスプレッドシート ID が、ドライブに今もあるか確かめる。
- * ドライブにない（削除した・ゴミ箱にある）スプレッドシートの定期は、Firestore から削除する。
- * ID を保存していない古い定期も削除する。
- */
-async function removeOrphanRecurring(email: string, auth: Auth.OAuth2Client) {
-  const items = await listRawRecurring(email);
-  const noId = items.filter((r) => !r.spreadsheetId || !r.schedule).map((r) => r.id);
-  const ids = [...new Set(items.map((r) => r.spreadsheetId).filter((x): x is string => Boolean(x)))];
-  const missing = new Set(await findMissingFileIds(auth, ids));
-  const gone = items.filter((r) => r.spreadsheetId && missing.has(r.spreadsheetId)).map((r) => r.id);
-  await deleteRecurringByIds([...new Set([...noId, ...gone])]);
 }
 
 /** 新しい家計簿の output に並べる支出の勘定科目：共通＋自分の個別（個別はスプレッドシート別にも引き継ぐ） */

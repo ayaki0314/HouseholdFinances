@@ -5,19 +5,22 @@ import { api } from "@/lib/client/api";
 import { Modal } from "./Modal";
 import { AccountTitlesDialog } from "./AccountTitlesDialog";
 
-/** ログイン後に常時表示するフッター：収支入力／定期一覧／データ共有／LINE連携／勘定科目／ログアウト */
+/** ログイン後に常時表示するフッター：収支入力／収支追加／定期一覧／その他設定（データ共有・LINE連携・勘定科目）／ログアウト */
 export function Footer({
   year,
   spreadsheetId,
   spreadsheetName,
   lineLinked,
+  onAdd,
 }: {
   year?: number;
   spreadsheetId?: string;
   spreadsheetName?: string;
   lineLinked?: boolean;
+  /** 収支入力の画面では、画面を移らずにその場で追加の入力を開く */
+  onAdd?: () => void;
 }) {
-  const [dialog, setDialog] = useState<"share" | "line" | "titles" | null>(null);
+  const [dialog, setDialog] = useState<"settings" | "share" | "line" | "titles" | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function logout() {
@@ -28,20 +31,28 @@ export function Footer({
 
   const entriesHref = spreadsheetId ? `/entries?id=${encodeURIComponent(spreadsheetId)}&year=${year ?? ""}` : "/entries";
 
+  const addHref = spreadsheetId ? `/entries?id=${encodeURIComponent(spreadsheetId)}&year=${year ?? ""}&add=1` : "/entries";
+
   const recurringHref = spreadsheetId ? `/recurring?id=${encodeURIComponent(spreadsheetId)}` : "/recurring";
 
   return (
     <>
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-        <div className="mx-auto grid max-w-3xl grid-cols-6 text-[10px] font-semibold text-muted">
+        <div className="mx-auto grid max-w-3xl grid-cols-5 text-[10px] font-semibold text-muted">
           <FooterItem href={entriesHref} icon="✏️" label="収支入力" />
+          {onAdd ? <FooterItem onClick={onAdd} icon="➕" label="収支追加" /> : <FooterItem href={addHref} icon="➕" label="収支追加" />}
           <FooterItem href={recurringHref} icon="🔁" label="定期一覧" />
-          <FooterItem onClick={() => setDialog("share")} icon="🤝" label="データ共有" />
-          <FooterItem onClick={() => setDialog("line")} icon="💬" label={lineLinked ? "LINE連携済" : "LINE連携"} />
-          <FooterItem onClick={() => setDialog("titles")} icon="🏷️" label="勘定科目" />
+          <FooterItem onClick={() => setDialog("settings")} icon="⚙️" label="その他設定" />
           <FooterItem onClick={logout} icon="🚪" label={loggingOut ? "ログアウト中" : "ログアウト"} disabled={loggingOut} />
         </div>
       </nav>
+      <Modal open={dialog === "settings"} onClose={() => setDialog(null)} title="その他設定">
+        <div className="space-y-2">
+          <SettingsItem icon="🤝" label="データ共有" onClick={() => setDialog("share")} />
+          <SettingsItem icon="💬" label={lineLinked ? "LINE連携（連携済）" : "LINE連携"} onClick={() => setDialog("line")} />
+          <SettingsItem icon="🏷️" label="勘定科目" onClick={() => setDialog("titles")} />
+        </div>
+      </Modal>
       <ShareDialog
         open={dialog === "share"}
         onClose={() => setDialog(null)}
@@ -51,6 +62,20 @@ export function Footer({
       <LineDialog open={dialog === "line"} onClose={() => setDialog(null)} linked={lineLinked} />
       <AccountTitlesDialog open={dialog === "titles"} onClose={() => setDialog(null)} spreadsheetId={spreadsheetId} />
     </>
+  );
+}
+
+function SettingsItem({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
+  return (
+    <button className="btn-ghost flex w-full items-center gap-3 !justify-start px-4 py-3 text-left text-sm" onClick={onClick}>
+      <span className="text-xl" aria-hidden>
+        {icon}
+      </span>
+      <span className="flex-1">{label}</span>
+      <span className="text-muted" aria-hidden>
+        ›
+      </span>
+    </button>
   );
 }
 
