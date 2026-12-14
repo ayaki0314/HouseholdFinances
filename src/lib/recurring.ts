@@ -128,6 +128,41 @@ export function occurrences(s: Schedule, year: number): string[] {
   return out.sort();
 }
 
+/**
+ * 定期が、スプレッドシートに行を入れている日付（停止済みなら停止した日まで）。
+ * 同じ内容・勘定科目の定期を見分けるために、行を探すときはこの日付の行だけを対象にする。
+ */
+export function itemDates(item: { schedule: Schedule; year?: number; stoppedAt?: string }): string[] {
+  const year = item.year ?? Number(startMonthOf(item.schedule).slice(0, 4));
+  const all = occurrences(item.schedule, year);
+  const stopped = item.stoppedAt;
+  return stopped ? all.filter((d) => d <= stopped) : all;
+}
+
+/** 行の日付が、その定期の日付に入っているものだけにする */
+export function rowsOfItem<T extends { date: string }>(rows: T[], item: { schedule: Schedule; year?: number; stoppedAt?: string }): T[] {
+  const dates = new Set(itemDates(item));
+  return rows.filter((r) => dates.has(r.date));
+}
+
+/**
+ * 同じスプレッドシートで、種類・内容・勘定科目が同じで、入れる日付も重なる定期（他の定期と見分けがつかなくなる）。
+ * 時期が違って日付が重ならなければ、同じ内容・科目でも両立できる。
+ */
+export function findOverlap(
+  items: RecurringItem[],
+  cand: { kind: RecurringKind; content: string; accountTitle: string; spreadsheetId: string; dates: string[] },
+  excludeId?: string,
+): RecurringItem | null {
+  const mine = new Set(cand.dates);
+  for (const it of items) {
+    if (it.id === excludeId || it.spreadsheetId !== cand.spreadsheetId) continue;
+    if (it.kind !== cand.kind || it.content !== cand.content || it.accountTitle !== cand.accountTitle) continue;
+    if (itemDates(it).some((d) => mine.has(d))) return it;
+  }
+  return null;
+}
+
 /** 通知・一覧に出す「いつ」の説明（金額は含めない） */
 export function scheduleLabel(s: Schedule): string {
   const until = `${s.endMonth.slice(0, 4)}年${Number(s.endMonth.slice(5, 7))}月まで`;

@@ -1,9 +1,9 @@
 import type { NextRequest } from "next/server";
 import { addDaysIso, todayIso } from "@/lib/date";
-import { parseSchedule, startMonthOf } from "@/lib/recurring";
+import { occurrences, parseSchedule, rowsOfItem, startMonthOf } from "@/lib/recurring";
 import { requireGoogle } from "@/lib/server/google";
 import { BadRequest, handleWithValidation, json } from "@/lib/server/http";
-import { addRecurringToSheetRows, titleRules } from "@/lib/server/recurringService";
+import { addRecurringToSheetRows, assertNoOverlap, titleRules } from "@/lib/server/recurringService";
 import { deleteRecurringRows, findRecurringRows, renameRecurringRows } from "@/lib/server/sheets";
 import { addSheetTitles, deleteRecurring, getRecurring, listRecurring, stopRecurring, updateRecurring } from "@/lib/server/store";
 import { normalizeAmount } from "@/lib/amount";
@@ -46,7 +46,9 @@ export async function PATCH(req: NextRequest) {
     if (rawAmount && (given === null || given === "0")) throw new BadRequest(`金額「${rawAmount}」が読み取れません`);
     const sameSchedule = JSON.stringify(schedule) === JSON.stringify(parseSchedule(item.schedule));
 
-    const refs = await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle);
+    // 同じ内容・科目の別の定期と日付が重なるときは断る。行を探すときも、この定期の日付の行だけを対象にする
+    await assertNoOverlap(session.email, item.spreadsheetId, { kind: item.kind, content, accountTitle, dates: occurrences(schedule, item.year) }, item.id);
+    const refs = rowsOfItem(await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle), item);
     let added = 0;
     if (sameSchedule && !given) {
       await renameRecurringRows(auth, item.spreadsheetId, refs, { content, accountTitle });
@@ -74,7 +76,7 @@ export async function PUT(req: NextRequest) {
     const today = todayIso();
     let removed = 0;
     if (item.spreadsheetId) {
-      const refs = await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle);
+      const refs = rowsOfItem(await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle), item);
       removed = await deleteRecurringRows(auth, item.spreadsheetId, refs, addDaysIso(today, 1));
     }
     await stopRecurring(session.email, item.id, today);
@@ -94,7 +96,7 @@ export async function DELETE(req: NextRequest) {
     const item = await getRecurring(session.email, String(body.id ?? ""));
     let removed = 0;
     if (!item.stoppedAt && body.removeRows && item.spreadsheetId) {
-      const refs = await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle);
+      const refs = rowsOfItem(await findRecurringRows(auth, item.spreadsheetId, item.kind, item.content, item.accountTitle), item);
       removed = await deleteRecurringRows(auth, item.spreadsheetId, refs, todayIso());
     }
     await deleteRecurring(session.email, item.id);

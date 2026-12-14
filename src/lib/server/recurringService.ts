@@ -1,10 +1,10 @@
 import "server-only";
 import type { Auth } from "googleapis";
-import { MAX_OCCURRENCES, occurrences, type RecurringKind, type Schedule } from "../recurring";
+import { findOverlap, MAX_OCCURRENCES, occurrences, scheduleLabel, type RecurringKind, type Schedule } from "../recurring";
 import { allowedTitles } from "../summary";
 import { BadRequest } from "./http";
 import { appendEntries } from "./sheets";
-import { addRecurring, addSheetTitles, getAccountTitles, getSheetTitles } from "./store";
+import { addRecurring, addSheetTitles, getAccountTitles, getSheetTitles, listRecurring } from "./store";
 import { recurringEntry } from "./validate";
 
 export interface NewRecurring {
@@ -14,6 +14,24 @@ export interface NewRecurring {
   accountTitle: string;
   amount: string;
   schedule: Schedule;
+}
+
+/**
+ * 同じ内容・勘定科目の定期と、入れる日付が重なるときは断る（行がどちらの定期のものか分からなくなるため）。
+ * 時期が違って日付が重ならなければ、同じ内容・科目でも登録できる。
+ */
+export async function assertNoOverlap(
+  email: string,
+  spreadsheetId: string,
+  r: { kind: RecurringKind; content: string; accountTitle: string; dates: string[] },
+  excludeId?: string,
+) {
+  const hit = findOverlap(await listRecurring(email, false), { ...r, spreadsheetId }, excludeId);
+  if (hit) {
+    throw new BadRequest(
+      `同じ内容「${r.content}」・勘定科目で、日付が重なる定期がすでにあります（${scheduleLabel(hit.schedule)}）。時期をずらすか、内容を変えてください`,
+    );
+  }
 }
 
 /** 使える勘定科目（共通＋このスプレッドシート別＋自分の個別） */
@@ -51,6 +69,7 @@ export async function addRecurringToSheet(
   const dates = occurrences(r.schedule, year);
   if (!dates.length) throw new BadRequest(`${year}年の中に入れられる日付がありません（開始日・終了の月を確認してください）`);
   if (dates.length > MAX_OCCURRENCES) throw new BadRequest(`一度に入れられるのは ${MAX_OCCURRENCES} 件までです`);
+  await assertNoOverlap(email, spreadsheetId, { kind: r.kind, content: r.content, accountTitle: r.accountTitle, dates });
   await appendEntries(auth, spreadsheetId, dates.map((d) => recurringEntry(r.kind, d, r.content, r.accountTitle, r.amount)));
   if (r.kind === "expense") await addSheetTitles(spreadsheetId, toRegister(r.accountTitle));
   await addRecurring(email, { kind: r.kind, content: r.content, accountTitle: r.accountTitle, schedule: r.schedule, spreadsheetId, year });

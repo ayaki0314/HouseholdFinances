@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { occurrences, parseSchedule, scheduleLabel } from "../src/lib/recurring";
+import { findOverlap, itemDates, occurrences, parseSchedule, rowsOfItem, scheduleLabel, type RecurringItem } from "../src/lib/recurring";
 
 describe("定期の日付", () => {
   it("2ヶ月毎・月中と月末なら 1/15, 1/31, 3/15, 3/31 …", () => {
@@ -49,5 +49,52 @@ describe("定期の仕様変更", () => {
     const base = { type: "monthly", timings: ["end"], startMonth: "2026-01", endMonth: "2026-12" };
     expect(() => parseSchedule({ ...base, everyMonths: 13 })).toThrow();
     expect(() => parseSchedule({ ...base, everyMonths: 12 })).not.toThrow();
+  });
+});
+
+describe("同じ内容・科目の定期の見分け", () => {
+  const mk = (id: string, timings: ("start" | "mid" | "end")[], extra: Partial<RecurringItem> = {}): RecurringItem => ({
+    id,
+    email: "a@example.com",
+    no: 1,
+    kind: "expense",
+    content: "家賃",
+    accountTitle: "家賃",
+    schedule: parseSchedule({ type: "monthly", everyMonths: 1, timings, startMonth: "2026-01", endMonth: "2026-03" }),
+    active: true,
+    spreadsheetId: "s1",
+    year: 2026,
+    ...extra,
+  });
+
+  it("行は、その定期の日付のものだけに絞る", () => {
+    const start = mk("a", ["start"]);
+    const rows = [{ date: "2026-01-01" }, { date: "2026-01-31" }, { date: "2026-02-01" }];
+    expect(rowsOfItem(rows, start)).toEqual([{ date: "2026-01-01" }, { date: "2026-02-01" }]);
+  });
+
+  it("時期が違えば同じ内容・科目でも両立できる", () => {
+    const end = mk("b", ["end"]);
+    expect(findOverlap([end], { kind: "expense", content: "家賃", accountTitle: "家賃", spreadsheetId: "s1", dates: itemDates(mk("a", ["start"])) })).toBeNull();
+  });
+
+  it("日付が重なるときは見つかる。自分自身は除ける", () => {
+    const start = mk("a", ["start"]);
+    const cand = { kind: "expense" as const, content: "家賃", accountTitle: "家賃", spreadsheetId: "s1", dates: itemDates(start) };
+    expect(findOverlap([start], cand)?.id).toBe("a");
+    expect(findOverlap([start], cand, "a")).toBeNull();
+  });
+
+  it("内容・科目・種類・シートが違えば重ならない", () => {
+    const start = mk("a", ["start"]);
+    const dates = itemDates(start);
+    expect(findOverlap([start], { kind: "expense", content: "光熱費", accountTitle: "家賃", spreadsheetId: "s1", dates })).toBeNull();
+    expect(findOverlap([start], { kind: "income", content: "家賃", accountTitle: "家賃", spreadsheetId: "s1", dates })).toBeNull();
+    expect(findOverlap([start], { kind: "expense", content: "家賃", accountTitle: "家賃", spreadsheetId: "s2", dates })).toBeNull();
+  });
+
+  it("停止済みの定期は、停止した日までの日付だけを持つ", () => {
+    const stopped = mk("a", ["end"], { active: false, stoppedAt: "2026-02-10" });
+    expect(itemDates(stopped)).toEqual(["2026-01-31"]);
   });
 });
