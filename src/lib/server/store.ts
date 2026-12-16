@@ -269,6 +269,12 @@ export async function stopRecurring(email: string, id: string, stoppedAt: string
   await db().collection(COL.recurringExpenses).doc(id).update({ active: false, stoppedAt });
 }
 
+/** 停止中の定期を再開する（停止の印を消して、月末前日のお知らせの対象に戻す） */
+export async function resumeRecurring(email: string, id: string) {
+  await getRecurring(email, id);
+  await db().collection(COL.recurringExpenses).doc(id).update({ active: true, stoppedAt: FieldValue.delete() });
+}
+
 /** 自分の定期を、形が古いものも含めて全部（ログイン時の整理用） */
 export async function listRawRecurring(email: string) {
   const q = await db().collection(COL.recurringExpenses).where("email", "==", emailKey(email)).get();

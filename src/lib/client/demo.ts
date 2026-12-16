@@ -69,6 +69,10 @@ export async function demoApi(path: string): Promise<unknown> {
     const m = Number(new URL(path, "http://demo").searchParams.get("month"));
     return m >= 1 && m <= 12 ? { rows: monthRows(m) } : demoData();
   }
+  if (path.startsWith("/api/recurring?id=")) {
+    const slots = Array.from({ length: 12 }, (_, i) => ({ date: `${YEAR}-${String(i + 1).padStart(2, "0")}-28`, amount: i % 2 ? "100000" : "=90000+10000", hasRow: true }));
+    return { slots };
+  }
   if (path.startsWith("/api/recurring")) {
     const schedule = { type: "monthly", everyMonths: 1, timings: ["end"], startMonth: `${YEAR}-01`, endMonth: `${YEAR}-12` } as const;
     return {

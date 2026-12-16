@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findOverlap, itemDates, occurrences, parseSchedule, rowsOfItem, scheduleLabel, type RecurringItem } from "../src/lib/recurring";
+import { assignSlotRows, occurrences, parseSchedule, rowDates, scheduleLabel, slotDates, type RecurringItem } from "../src/lib/recurring";
 
 describe("定期の日付", () => {
   it("2ヶ月毎・月中と月末なら 1/15, 1/31, 3/15, 3/31 …", () => {
@@ -52,11 +52,11 @@ describe("定期の仕様変更", () => {
   });
 });
 
-describe("同じ内容・科目の定期の見分け", () => {
-  const mk = (id: string, timings: ("start" | "mid" | "end")[], extra: Partial<RecurringItem> = {}): RecurringItem => ({
+describe("定期の枠と行の結び付け", () => {
+  const mk = (id: string, no: number, timings: ("start" | "mid" | "end")[], extra: Partial<RecurringItem> = {}): RecurringItem => ({
     id,
     email: "a@example.com",
-    no: 1,
+    no,
     kind: "expense",
     content: "家賃",
     accountTitle: "家賃",
@@ -66,35 +66,38 @@ describe("同じ内容・科目の定期の見分け", () => {
     year: 2026,
     ...extra,
   });
+  const ref = (date: string, row: number) => ({ date, month: Number(date.slice(5, 7)), row });
 
-  it("行は、その定期の日付のものだけに絞る", () => {
-    const start = mk("a", ["start"]);
-    const rows = [{ date: "2026-01-01" }, { date: "2026-01-31" }, { date: "2026-02-01" }];
-    expect(rowsOfItem(rows, start)).toEqual([{ date: "2026-01-01" }, { date: "2026-02-01" }]);
+  it("枠の日付は時期から計算する（停止していても全部）", () => {
+    expect(slotDates(mk("a", 1, ["end"]))).toEqual(["2026-01-31", "2026-02-28", "2026-03-31"]);
+    expect(slotDates(mk("a", 1, ["end"], { active: false, stoppedAt: "2026-02-10" }))).toHaveLength(3);
   });
 
-  it("時期が違えば同じ内容・科目でも両立できる", () => {
-    const end = mk("b", ["end"]);
-    expect(findOverlap([end], { kind: "expense", content: "家賃", accountTitle: "家賃", spreadsheetId: "s1", dates: itemDates(mk("a", ["start"])) })).toBeNull();
+  it("行が入っている日付は、停止した日より前の分だけ", () => {
+    expect(rowDates(mk("a", 1, ["end"], { active: false, stoppedAt: "2026-02-28" }))).toEqual(["2026-01-31"]);
   });
 
-  it("日付が重なるときは見つかる。自分自身は除ける", () => {
-    const start = mk("a", ["start"]);
-    const cand = { kind: "expense" as const, content: "家賃", accountTitle: "家賃", spreadsheetId: "s1", dates: itemDates(start) };
-    expect(findOverlap([start], cand)?.id).toBe("a");
-    expect(findOverlap([start], cand, "a")).toBeNull();
+  it("時期が違う同じ内容・科目の定期は、日付で見分ける", () => {
+    const start = mk("a", 1, ["start"]);
+    const end = mk("b", 2, ["end"]);
+    const refs = [ref("2026-01-01", 2), ref("2026-01-31", 3), ref("2026-02-01", 2)];
+    expect([...assignSlotRows([start, end], start, refs).keys()]).toEqual(["2026-01-01", "2026-02-01"]);
+    expect([...assignSlotRows([start, end], end, refs).keys()]).toEqual(["2026-01-31"]);
   });
 
-  it("内容・科目・種類・シートが違えば重ならない", () => {
-    const start = mk("a", ["start"]);
-    const dates = itemDates(start);
-    expect(findOverlap([start], { kind: "expense", content: "光熱費", accountTitle: "家賃", spreadsheetId: "s1", dates })).toBeNull();
-    expect(findOverlap([start], { kind: "income", content: "家賃", accountTitle: "家賃", spreadsheetId: "s1", dates })).toBeNull();
-    expect(findOverlap([start], { kind: "expense", content: "家賃", accountTitle: "家賃", spreadsheetId: "s2", dates })).toBeNull();
+  it("まったく同じ定期が2つあるときは、登録順に上の行から割り当てる", () => {
+    const a = mk("a", 1, ["end"]);
+    const b = mk("b", 2, ["end"]);
+    const refs = [ref("2026-01-31", 2), ref("2026-01-31", 3)];
+    expect(assignSlotRows([a, b], a, refs).get("2026-01-31")?.row).toBe(2);
+    expect(assignSlotRows([a, b], b, refs).get("2026-01-31")?.row).toBe(3);
   });
 
-  it("停止済みの定期は、停止した日までの日付だけを持つ", () => {
-    const stopped = mk("a", ["end"], { active: false, stoppedAt: "2026-02-10" });
-    expect(itemDates(stopped)).toEqual(["2026-01-31"]);
+  it("停止した定期の消えた分は、数に入れない", () => {
+    const a = mk("a", 1, ["end"], { active: false, stoppedAt: "2026-02-01" });
+    const b = mk("b", 2, ["end"]);
+    const refs = [ref("2026-01-31", 2), ref("2026-01-31", 3), ref("2026-02-28", 4)];
+    expect(assignSlotRows([a, b], b, refs).get("2026-02-28")?.row).toBe(4);
+    expect(assignSlotRows([a, b], a, refs).has("2026-02-28")).toBe(false);
   });
 });

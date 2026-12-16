@@ -335,33 +335,64 @@ export interface RecurringRowRef {
   amount: string;
 }
 
-/** 定期の列（収入（定期）／支出（定期））で、内容と勘定科目が合う行を全月から探す。読み取り 1 回 */
+const isBlank = (v: unknown) => {
+  const t = cellToString(v);
+  return t === "" || t === "0";
+};
+
+/**
+ * 定期の行（枠）を探す。内容・勘定科目・種類が合い、定期の列だけに金額（空や 0 の「枠だけ」も含む）がある行。
+ * 普通の支出・臨時収入の行（ほかの金額の列に値がある行）は対象にしない。
+ * months を渡すと、その月の input だけを読む（定期の日付が分かっているときは、その月だけで足りる）。
+ */
 export async function findRecurringRows(
   auth: OAuth2Client,
   spreadsheetId: string,
   kind: "income" | "expense",
   content: string,
   accountTitle: string,
+  months: number[] = MONTHS,
 ): Promise<RecurringRowRef[]> {
+  if (!months.length) return [];
   const sheets = api(auth);
   const res = await sheets.spreadsheets.values.batchGet({
     spreadsheetId,
-    ranges: MONTHS.map((m) => `'${inputSheet(m)}'!A2:H`),
+    ranges: months.map((m) => `'${inputSheet(m)}'!A2:H`),
     valueRenderOption: "FORMULA",
     dateTimeRenderOption: "SERIAL_NUMBER",
   });
   const out: RecurringRowRef[] = [];
-  MONTHS.forEach((m, i) => {
+  months.forEach((m, i) => {
     (res.data.valueRanges?.[i]?.values as unknown[][] | undefined)?.forEach((r, idx) => {
       if (!r) return;
-      const amountCol = kind === "income" ? r[2] : r[4];
-      const has = cellToString(amountCol) !== "" && cellToString(amountCol) !== "0";
-      if (has && cellToString(r[6]) === content && cellToString(r[5]) === accountTitle) {
-        out.push({ month: m, row: idx + 2, date: cellToIsoDate(r[7]), amount: cellToString(amountCol) });
+      // 列：B 収入（臨時）, C 収入（定期）, D 支出, E 支出（定期）
+      const slot = kind === "income" ? r[2] : r[4];
+      const others = kind === "income" ? [r[1], r[3], r[4]] : [r[1], r[2], r[3]];
+      if (!others.every(isBlank)) return;
+      if (cellToString(r[6]) === content && cellToString(r[5]) === accountTitle) {
+        out.push({ month: m, row: idx + 2, date: cellToIsoDate(r[7]), amount: cellToString(slot) });
       }
     });
   });
   return out;
+}
+
+/** 定期の行の金額だけを書き換える（行の位置はそのまま）。kind で、収入（定期）か支出（定期）の列を選ぶ */
+export async function setRecurringAmounts(
+  auth: OAuth2Client,
+  spreadsheetId: string,
+  kind: "income" | "expense",
+  items: { month: number; row: number; amount: string }[],
+) {
+  if (!items.length) return;
+  const col = kind === "income" ? "C" : "E";
+  await api(auth).spreadsheets.values.batchUpdate({
+    spreadsheetId,
+    requestBody: {
+      valueInputOption: "USER_ENTERED",
+      data: items.map((it) => ({ range: `'${inputSheet(it.month)}'!${col}${it.row}`, values: [[it.amount]] })),
+    },
+  });
 }
 
 /** 定期の行を消す（fromDate 以降のものだけ）。定期の金額は通知用の記録に入れていないので、記録の更新は要らない */

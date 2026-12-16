@@ -4,6 +4,8 @@ import { api } from "@/lib/client/api";
 import type { EntryWithValues } from "@/lib/client/types";
 import Link from "next/link";
 import { AmountInput, DateInput, Err, Seg, TitleSelect } from "./formParts";
+import { SlotAmounts } from "./SlotAmounts";
+import { TEXT_EXAMPLE, TEXT_RULES } from "@/lib/textGuide";
 import { Modal } from "./Modal";
 import { ScheduleFields, defaultScheduleForm, previewDates, previewText, toSchedule } from "./ScheduleFields";
 
@@ -34,7 +36,7 @@ const MODES: [Mode, string][] = [
   ["expense", "支出"],
   ["income", "収入"],
   ["recurring", "定期"],
-  ["bulk", "一括入力"],
+  ["bulk", "テキスト入力"],
 ];
 
 function defaultDate(year: number, month: number) {
@@ -43,7 +45,7 @@ function defaultDate(year: number, month: number) {
   return `${year}-${pad(month)}-${pad(d)}`;
 }
 
-/** 収支の追加（支出・収入・定期・一括）と、既存の行の編集・削除 */
+/** 収支の追加（支出・収入・定期・テキスト入力）と、既存の行の編集・削除 */
 export function EntryForm(props: Props) {
   const { open, onClose, editing } = props;
   return (
@@ -156,9 +158,11 @@ export function RecurringForm({
   const [schedule, setSchedule] = useState(() => defaultScheduleForm(`${year}-01`, year));
   const [accountTitle, setAccountTitle] = useState(titles[0] ?? "");
   const [content, setContent] = useState("");
-  const [amount, setAmount] = useState("");
+  /** 日付ごとの金額（空欄は、金額を入れていない枠） */
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dates = previewDates(schedule, year);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -169,10 +173,16 @@ export function RecurringForm({
         method: "POST",
         body: {
           mode: "recurring",
-          recurring: { kind, content, accountTitle: kind === "expense" ? accountTitle : undefined, amount: amount.trim(), schedule: toSchedule(schedule) },
+          recurring: {
+            kind,
+            content,
+            accountTitle: kind === "expense" ? accountTitle : undefined,
+            amounts: Object.fromEntries((dates ?? []).map((d) => [d, (amounts[d] ?? "").trim()])),
+            schedule: toSchedule(schedule),
+          },
         },
       });
-      onSaved(`定期「${content}」を登録し、${r.added}件を入れました（${r.first.slice(5).replace("-", "/")}〜${r.last.slice(5).replace("-", "/")}）。`);
+      onSaved(`定期「${content}」を登録し、${r.added}回分の枠を入れました（${r.first.slice(5).replace("-", "/")}〜${r.last.slice(5).replace("-", "/")}）。`);
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -180,8 +190,6 @@ export function RecurringForm({
       setBusy(false);
     }
   }
-
-  const dates = previewDates(schedule, year);
 
   return (
     <form onSubmit={save} className="space-y-3">
@@ -191,12 +199,17 @@ export function RecurringForm({
         <span className="mb-1 block text-xs font-semibold text-muted">内容</span>
         <input className="input" required placeholder={kind === "income" ? "例：給与" : "例：家賃"} value={content} onChange={(e) => setContent(e.target.value)} />
       </label>
-      <AmountInput value={amount} onChange={setAmount} />
       <ScheduleFields value={schedule} onChange={setSchedule} year={year} />
       <p className={`rounded-xl p-2 text-xs ${dates && dates.length ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{previewText(dates, year)}</p>
+      {dates && dates.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-xs font-semibold text-muted">日付ごとの金額（月ごとに違うときは、ここで入れます。空欄なら枠だけ取って、あとで編集で入れられます）</p>
+          <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} />
+        </div>
+      )}
       <p className="text-[11px] text-muted">
-        {kind === "income" ? "「収入（定期）」" : "「支出（定期）」"}に、{year}年の範囲で終了の月まで金額つきで入ります。 Firestore には内容と時期だけを保存し、金額は保存しません。通知にも金額は出ません。
-        登録した定期の確認・編集・削除は <Link href="/recurring" className="underline">定期一覧</Link> から。
+        {kind === "income" ? "「収入（定期）」" : "「支出（定期）」"}の列に、{year}年の範囲で終了の月まで、上の日付ぶんの行を最初に全部入れます。 Firestore には内容と時期だけを保存し、金額は保存しません。通知にも金額は出ません。
+        登録した定期の確認・編集・停止・削除は <Link href="/recurring" className="underline">定期一覧</Link> から。
       </p>
       <Err text={error} />
       <button className="btn-primary w-full" disabled={busy || !dates?.length}>
@@ -206,7 +219,7 @@ export function RecurringForm({
   );
 }
 
-// ---------- 一括入力 ----------
+// ---------- テキスト入力 ----------
 export function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadsheetId: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -235,23 +248,15 @@ export function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadshe
   return (
     <form onSubmit={save} className="space-y-3">
       <label className="block">
-        <span className="mb-1 block text-xs font-semibold text-muted">LINE で送るときと同じテキストを貼り付け</span>
-        <textarea
-          className="input min-h-44 font-mono text-xs"
-          placeholder={"1/1\nご飯、食費、1000\nうち、タバコ、趣味費、640\n田町駅と渋谷駅、交通費、209×2\n1月売上、臨時収入、1000\n定期支出、12月、家賃、家賃、100000"}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
+        <span className="mb-1 block text-xs font-semibold text-muted">LINE と同様に書けます</span>
+        <textarea className="input min-h-44 font-mono text-xs" placeholder={TEXT_EXAMPLE} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
       <details className="text-[11px] text-muted">
         <summary className="cursor-pointer">書き方</summary>
-        <pre className="mt-1 whitespace-pre-wrap rounded-xl bg-black/[0.03] p-2">{`1/1                              ← 日付（以降の行に使う）
-内容、勘定科目、金額              ← 支出（先頭に「支出、」を付けてもよい）
-内容、臨時収入、金額
-定期支出、終了月、内容、勘定科目、金額
-定期収入、終了月、内容、金額
-うち、内容、勘定科目、金額        ← 直前の支出から差し引く`}</pre>
-        終了月は「12月」「2026-12」など。定期は、直前の日付の行（例：1/1）の月から終了月まで、毎月・月末に入ります。日付の行がなければ今日の月からです。末尾に「月初」「月中」も書けます。細かい変更は定期一覧で。
+        <pre className="mt-1 whitespace-pre-wrap rounded-xl bg-black/[0.03] p-2">{TEXT_RULES}</pre>
+        <p className="mt-1">例）</p>
+        <pre className="whitespace-pre-wrap rounded-xl bg-black/[0.03] p-2">{TEXT_EXAMPLE}</pre>
+        <p className="mt-1">定期は、金額がどの日付も同じ形で入ります。月ごとに違う金額は、定期一覧の「編集」で直せます。</p>
       </details>
       <Err text={error} />
       {result && (
@@ -270,7 +275,7 @@ export function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadshe
         </div>
       )}
       <button className="btn-primary w-full" disabled={busy || !text.trim()}>
-        {busy ? "入力中…" : "まとめて入れる"}
+        {busy ? "入力中…" : "入れる"}
       </button>
     </form>
   );

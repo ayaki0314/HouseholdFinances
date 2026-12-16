@@ -76,6 +76,29 @@ export function recurringEntry(kind: "income" | "expense", date: string, content
   };
 }
 
+/** 定期の金額の入力欄（空欄は「金額を入れていない枠」で "0"）を、シートに書ける形にする */
+export function slotAmount(raw: unknown, date?: string): string {
+  const t = String(raw ?? "").trim();
+  if (!t) return "0";
+  const v = normalizeAmount(t);
+  if (v === null) throw new BadRequest(`${date ? `${date.slice(5).replace("-", "/")} の` : ""}金額「${t}」が読み取れません`);
+  return v;
+}
+
+/** 日付ごとの金額 { "2026-01-31": "50,000", … } を検証する（日付は枠の日付だけ） */
+export function parseSlotAmounts(raw: unknown, allowedDates: string[]): Record<string, string> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new BadRequest("日付ごとの金額の形が正しくありません");
+  const allowed = new Set(allowedDates);
+  const out: Record<string, string> = {};
+  for (const [date, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!allowed.has(date)) continue;
+    out[date] = slotAmount(v, date);
+  }
+  return out;
+}
+
+/** 定期の登録：金額は日付ごと（amounts）。空欄の日付は、金額を入れていない枠になる */
 export function parseRecurringBody(body: unknown, titles: Set<string>) {
   const b = (body ?? {}) as Record<string, unknown>;
   const kind = b.kind === "income" ? "income" : b.kind === "expense" ? "expense" : null;
@@ -84,5 +107,5 @@ export function parseRecurringBody(body: unknown, titles: Set<string>) {
   if (!content) throw new BadRequest("内容を入れてください");
   const accountTitle = kind === "income" ? FIXED_INCOME_TITLE : String(b.accountTitle ?? "").trim();
   if (kind === "expense" && !titles.has(accountTitle)) throw new BadRequest(`勘定科目「${accountTitle}」は登録されていません`);
-  return { kind, content, accountTitle, amount: amountOf(b.amount), scheduleRaw: b.schedule } as const;
+  return { kind, content, accountTitle, amountsRaw: b.amounts, scheduleRaw: b.schedule } as const;
 }

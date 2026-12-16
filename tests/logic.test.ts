@@ -101,10 +101,14 @@ describe("LINE の解析（境界）", () => {
     expect(r.errors).toHaveLength(1);
     expect(parseLineText("給与、定期収入、2000", opts).entries).toEqual([]);
   });
-  it("カンマ区切りの金額で項目がずれない", () => {
-    const r = parseLineText("ご飯,食費,1,000", opts);
+  it("金額の桁区切りの「,」で項目がずれない（区切りは全角の「、」だけ）", () => {
+    const r = parseLineText("ご飯、食費、1,000", opts);
     expect(r.errors).toEqual([]);
     expect(r.entries[0].expense).toBe("1000");
+    // 区切りが半角の「,」だけの行は読まない
+    const half = parseLineText("ご飯,食費,1,000", opts);
+    expect(half.entries).toEqual([]);
+    expect(half.errors).toHaveLength(1);
   });
 });
 

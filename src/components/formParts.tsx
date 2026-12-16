@@ -44,11 +44,23 @@ export function TitleSelect({ titles, value, onChange }: { titles: string[]; val
   );
 }
 
+/** 日付の入力。その年（スプレッドシートの年）の日付だけ選べる。範囲外の年を打ち込んでも、年の端に戻す */
 export function DateInput({ value, onChange, year, label = "日付" }: { value: string; onChange: (v: string) => void; year: number; label?: string }) {
+  const min = `${year}-01-01`;
+  const max = `${year}-12-31`;
+  function change(v: string) {
+    // 年を打ち込んでいる途中（4桁になる前の年）は、そのまま通す
+    if (v && Number(v.slice(0, 4)) >= 1000) {
+      if (v < min) return onChange(min);
+      if (v > max) return onChange(max);
+    }
+    onChange(v);
+  }
   return (
     <label className="block">
       <span className="mb-1 block text-xs font-semibold text-muted">{label}</span>
-      <input className="input" type="date" required min={`${year}-01-01`} max={`${year}-12-31`} value={value} onChange={(e) => onChange(e.target.value)} />
+      <input className="input" type="date" required min={min} max={max} value={value} onChange={(e) => change(e.target.value)} />
+      <span className="text-[10px] text-muted">{year}年の日付だけ選べます</span>
     </label>
   );
 }

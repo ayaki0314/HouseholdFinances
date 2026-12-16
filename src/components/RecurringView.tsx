@@ -3,16 +3,16 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client/api";
 import type { Me } from "@/lib/client/types";
-import { scheduleLabel, type RecurringItem } from "@/lib/recurring";
+import { occurrences, parseSchedule, scheduleLabel, startMonthOf, type RecurringItem } from "@/lib/recurring";
 import { useAccountTitles } from "./AccountTitlesDialog";
 import { BulkForm, RecurringForm } from "./EntryForm";
 import { Footer } from "./Footer";
 import { HomeIcon } from "./HomeIcon";
-import { AmountInput, Err, TitleSelect } from "./formParts";
+import { Err, TitleSelect } from "./formParts";
+import { SlotAmounts, showAmount } from "./SlotAmounts";
 import { Modal } from "./Modal";
-import { ScheduleFields, fromSchedule, toSchedule } from "./ScheduleFields";
 
-/** 定期一覧：登録中の定期の収入・支出（内容と時期だけ。金額は保存していない）を見て、編集・削除する */
+/** 定期一覧：登録中の定期の収入・支出（内容と時期だけ。金額は保存していない）を見て、編集・停止・削除する */
 export function RecurringView() {
   const sp = useSearchParams();
   const router = useRouter();
@@ -49,14 +49,14 @@ export function RecurringView() {
 
       <main className="mx-auto max-w-3xl space-y-3 px-4 pt-4">
         <p className="text-xs text-muted">
-          金額は保存していません（スプレッドシートにだけ入っています）。月末の前日 15:00 に、停止していない定期を LINE でお知らせします。「停止」すると、その翌日以降の行をスプレッドシートから消し、一覧には灰色で残ります。灰色の定期の「削除」で完全に消えます。
+          金額は保存していません（スプレッドシートにだけ入っています）。月末の前日 15:00 に、停止していない定期を LINE でお知らせします。「編集」で、月ごとの金額の確定や、終了月の変更ができます。「停止」すると、今日以降の行をスプレッドシートから消し、一覧には灰色で残ります（編集で金額を入れ直すと再開します）。「削除」は、入れ済みの行を過去の分も含めて全部消します。
         </p>
         <div className="grid grid-cols-2 gap-2">
           <button className="btn-primary" onClick={() => setAdding(true)} disabled={!id}>
             ＋ 定期を追加
           </button>
           <button className="btn-primary" onClick={() => setBulk(true)} disabled={!id}>
-            一括入力
+            テキスト入力
           </button>
         </div>
         {!id && <p className="text-xs text-muted">追加するには、HOME のスプレッドシートを選んでから、フッターの「定期一覧」を開いてください。</p>}
@@ -84,15 +84,13 @@ export function RecurringView() {
                     {r.year ? `　${r.year}年の家計簿` : ""}
                   </span>
                 </span>
+                <button className="btn-ghost px-3 py-1.5 text-sm" onClick={() => setEditing(r)}>
+                  編集
+                </button>
                 {!r.stoppedAt && (
-                  <>
-                    <button className="btn-ghost px-3 py-1.5 text-sm" onClick={() => setEditing(r)}>
-                      編集
-                    </button>
-                    <button className="btn-ghost px-3 py-1.5 text-sm" onClick={() => setStopping(r)}>
-                      停止
-                    </button>
-                  </>
+                  <button className="btn-ghost px-3 py-1.5 text-sm" onClick={() => setStopping(r)}>
+                    停止
+                  </button>
                 )}
                 <button className="btn-ghost px-3 py-1.5 text-sm text-red-600" onClick={() => setDeleting(r)}>
                   削除
@@ -121,7 +119,7 @@ export function RecurringView() {
       />
       {id && <AddDialog open={adding} spreadsheetId={id} onClose={() => setAdding(false)} onSaved={(msg) => { setNotice(msg); load(); }} />}
       {id && (
-        <Modal open={bulk} onClose={() => setBulk(false)} title="一括入力">
+        <Modal open={bulk} onClose={() => setBulk(false)} title="テキスト入力">
           <BulkForm
             key={String(bulk)}
             spreadsheetId={id}
@@ -154,26 +152,59 @@ function EditDialog({ item, onClose, onSaved }: { item: RecurringItem | null; on
   );
 }
 
+interface SlotRead {
+  date: string;
+  amount: string;
+  hasRow: boolean;
+}
+
 function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: () => void; onSaved: (msg: string) => void }) {
   const year = item.year ?? new Date().getFullYear();
   const { all: titles } = useAccountTitles(true, item.spreadsheetId);
   const [content, setContent] = useState(item.content);
   const [accountTitle, setAccountTitle] = useState(item.accountTitle);
-  const [amount, setAmount] = useState("");
-  const [schedule, setSchedule] = useState(() => fromSchedule(item.schedule));
+  const [endMonth, setEndMonth] = useState(item.schedule.endMonth);
+  /** スプレッドシートから読んだ、日付ごとの金額（スプレッドシートが正） */
+  const [amounts, setAmounts] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    api<{ slots: SlotRead[] }>(`/api/recurring?id=${encodeURIComponent(item.id)}`)
+      .then((r) => setAmounts(Object.fromEntries(r.slots.map((s) => [s.date, showAmount(s.amount)]))))
+      .catch((e) => setError((e as Error).message));
+  }, [item.id]);
+
+  // 終了月を変えると、枠（日付）が増減する
+  let dates: string[] | null = null;
+  try {
+    dates = occurrences(parseSchedule({ ...item.schedule, endMonth }), year);
+  } catch {
+    dates = null;
+  }
+  const startMonth = startMonthOf(item.schedule);
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (!dates || !amounts) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ added: number }>("/api/recurring", {
+      const r = await api<{ added: number; removed: number; updated: number; resumed: boolean }>("/api/recurring", {
         method: "PATCH",
-        body: { id: item.id, content, accountTitle: item.kind === "expense" ? accountTitle : undefined, amount: amount.trim(), schedule: toSchedule(schedule) },
+        body: {
+          id: item.id,
+          content,
+          accountTitle: item.kind === "expense" ? accountTitle : undefined,
+          endMonth,
+          amounts: Object.fromEntries(dates.map((d) => [d, (amounts[d] ?? "").trim()])),
+        },
       });
-      onSaved(amount.trim() ? `「${content}」を更新しました（スプレッドシートの行を入れ直し、${r.added}件入れました）。` : `「${content}」を更新しました。`);
+      const parts = [`「${content}」を更新しました`];
+      if (r.updated) parts.push(`金額を${r.updated}件直し`);
+      if (r.added) parts.push(`行を${r.added}件足し`);
+      if (r.removed) parts.push(`行を${r.removed}件消し`);
+      onSaved(`${parts.join("、")}${r.resumed ? "。停止を解除して再開しました" : ""}。`.replace("、。", "。"));
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -184,25 +215,39 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
 
   return (
     <form onSubmit={save} className="space-y-3 text-sm">
-      <p className="text-xs font-semibold text-muted">{item.kind === "income" ? "定期の収入" : "定期の支出"}</p>
+      <p className="text-xs font-semibold text-muted">{item.kind === "income" ? "定期の収入" : "定期の支出"}　{scheduleLabel(item.schedule)}</p>
+      {item.stoppedAt && (
+        <p className="rounded-xl bg-amber-50 p-2 text-xs text-amber-900">
+          停止中です（{item.stoppedAt.slice(5).replace("-", "/")}）。停止した日以降の枠に金額を入れて保存すると、停止を解除して再開します。
+        </p>
+      )}
       {item.kind === "expense" && <TitleSelect titles={titles} value={accountTitle} onChange={setAccountTitle} />}
       <label className="block">
         <span className="mb-1 block text-xs font-semibold text-muted">内容</span>
         <input className="input" required value={content} onChange={(e) => setContent(e.target.value)} />
       </label>
-      <AmountInput
-        label="金額（空欄なら、今の行の金額をそのまま使う）"
-        value={amount}
-        onChange={setAmount}
-        required={false}
-        placeholder="空欄なら金額はそのまま"
-      />
-      <ScheduleFields value={schedule} onChange={setSchedule} year={year} />
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-muted">開始の月（変更できません）</span>
+          <input className="input" type="month" value={startMonth} disabled readOnly />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-muted">終了の月</span>
+          <input className="input" type="month" required value={endMonth} min={startMonth} max={`${year}-12`} onChange={(e) => setEndMonth(e.target.value)} />
+        </label>
+      </div>
+      {dates && dates.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-xs font-semibold text-muted">日付ごとの金額（{dates.length}回分。スプレッドシートの今の金額です。確定した金額を入れて保存します）</p>
+          {amounts ? <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} /> : <div className="h-24 animate-pulse rounded-xl bg-black/[0.03]" aria-label="読み込み中" />}
+        </div>
+      )}
       <p className="rounded-xl bg-black/[0.03] p-2 text-[11px] text-muted">
-        時期（開始の月・終了の月・間隔・時期）を変えると、この定期の入れ済みの行を全部消して、新しい時期で入れ直します。金額は、入力があればそれ、なければ今ある行（いちばん新しい日付）の金額を使います。時期が同じなら、内容・勘定科目だけを直します。
+        終了の月を前にすると、それより後の枠の行をスプレッドシートから消します。後ろにすると、増えた枠の行を足します。開始の月と、頻度・時期は変えられません（変えたいときは、削除して登録し直してください）。
+        スプレッドシートを直接直したときは、スプレッドシートの内容が正です。
       </p>
       <Err text={error} />
-      <button className="btn-primary w-full" disabled={busy || (schedule.cycle === "monthly" && !schedule.timings.length)}>
+      <button className="btn-primary w-full" disabled={busy || !amounts || !dates?.length}>
         {busy ? "保存中…" : "保存"}
       </button>
     </form>
@@ -210,7 +255,6 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
 }
 
 function DeleteDialog({ item, onClose, onDeleted }: { item: RecurringItem | null; onClose: () => void; onDeleted: (msg: string) => void }) {
-  const [removeRows, setRemoveRows] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -219,8 +263,8 @@ function DeleteDialog({ item, onClose, onDeleted }: { item: RecurringItem | null
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ removed: number }>("/api/recurring", { method: "DELETE", body: { id: item.id, removeRows } });
-      onDeleted(`「${item.content}」を削除しました${removeRows ? `（今日以降の行を${r.removed}件消しました）` : ""}。`);
+      const r = await api<{ removed: number }>("/api/recurring", { method: "DELETE", body: { id: item.id } });
+      onDeleted(`「${item.content}」を削除しました（スプレッドシートの行を${r.removed}件消しました）。`);
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -234,13 +278,12 @@ function DeleteDialog({ item, onClose, onDeleted }: { item: RecurringItem | null
       {item && (
         <div className="space-y-3 text-sm">
           <p>
-            「<b>{item.content}</b>」を削除します。Firestore から完全に消え、月末前日のお知らせにも出なくなります。
+            「<b>{item.content}</b>」を削除します。
           </p>
-          {!item.stoppedAt && <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={removeRows} onChange={(e) => setRemoveRows(e.target.checked)} />
-            スプレッドシートに入れ済みの、今日以降の行も削除する（過去の行は残ります）
-          </label>}
-          {item.stoppedAt && <p className="text-xs text-muted">停止済みなので、Firestore のデータだけが完全に消えます。スプレッドシートには触りません。</p>}
+          <p className="rounded-xl bg-red-50 p-3 text-xs text-red-800">
+            ⚠ 入れ済みの行は、<b>過去の分も含めて全件</b>スプレッドシートから消えます。定期一覧と Firestore からも消え、月末前日のお知らせも出なくなります。元には戻せません。
+            今日以降の行だけを消したいときは、削除ではなく「停止」を使ってください。
+          </p>
           <Err text={error} />
           <div className="flex gap-2">
             <button className="btn-ghost flex-1" onClick={onClose} disabled={busy}>
@@ -266,7 +309,7 @@ function StopDialog({ item, onClose, onDone }: { item: RecurringItem | null; onC
     setError(null);
     try {
       const r = await api<{ removed: number }>("/api/recurring", { method: "PUT", body: { id: item.id } });
-      onDone(`「${item.content}」を停止しました（明日以降の行を${r.removed}件消しました）。`);
+      onDone(`「${item.content}」を停止しました（今日以降の行を${r.removed}件消しました）。`);
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -280,7 +323,8 @@ function StopDialog({ item, onClose, onDone }: { item: RecurringItem | null; onC
       {item && (
         <div className="space-y-3 text-sm">
           <p>
-            「<b>{item.content}</b>」を停止します。終了の月が来ていなくても、停止した日の翌日以降の行がスプレッドシートから消えます。Firestore には停止済みの印を付けて一覧に残し、月末前日のお知らせの対象から外れます。元には戻せません。
+            「<b>{item.content}</b>」を停止します。今日以降の入力済みの行が、スプレッドシートから消えます（過去の分は残ります）。一覧には灰色で残り、月末前日のお知らせは止まります。
+            枠は残るので、あとで「編集」から金額を入れ直して保存すると、再開できます。
           </p>
           <Err text={error} />
           <div className="flex gap-2">

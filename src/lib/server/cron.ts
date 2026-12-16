@@ -60,7 +60,7 @@ async function monthEndEve(now: Date) {
       });
       await push(
         user.lineUserId,
-        `明日は月末です。設定している定期の収入・支出です（金額は保存していません）。\n\n${lines.join("\n")}\n\n変更や削除は、アプリにログインして収支入力から行えます。\n${env.appUrl}`,
+        `明日は月末です。設定している定期の収入・支出です（金額は保存していません）。\n\n${lines.join("\n")}\n\n変更や削除は、アプリにログインして定期一覧から行えます。\n${env.appUrl}`,
       );
       sent++;
     }

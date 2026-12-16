@@ -1,13 +1,13 @@
 import type { NextRequest } from "next/server";
 import { parseLineText } from "@/lib/lineParser";
-import { parseSchedule } from "@/lib/recurring";
+import { occurrences, parseSchedule } from "@/lib/recurring";
 import { fileName } from "@/lib/server/drive";
 import { requireGoogle } from "@/lib/server/google";
 import { BadRequest, handleWithValidation, json } from "@/lib/server/http";
 import { addRecurringToSheet } from "@/lib/server/recurringService";
 import { appendEntries, deleteEntry, readMonthFull, rowOf, updateEntry } from "@/lib/server/sheets";
 import { addSheetTitles, findRecurringForRow, getAccountTitles, getSheetTitles } from "@/lib/server/store";
-import { parseEntryBody, parseRecurringBody, parseSimpleEntry } from "@/lib/server/validate";
+import { parseEntryBody, parseRecurringBody, parseSimpleEntry, parseSlotAmounts } from "@/lib/server/validate";
 import { allowedTitles, yearOfName } from "@/lib/summary";
 
 async function context(ctx: RouteContext<"/api/sheets/[id]/entries">) {
@@ -31,8 +31,8 @@ function monthNo(body: Record<string, unknown>) {
 /**
  * 追加。body の形：
  *  { mode: "expense" | "income", entry: { date, accountTitle?, content, amount } }
- *  { mode: "recurring", recurring: { kind, content, accountTitle?, amount, schedule } }
- *  { mode: "bulk", text }   ← LINE と同じ書き方のテキストをまとめて入れる
+ *  { mode: "recurring", recurring: { kind, content, accountTitle?, amounts: { "2026-01-31": "50,000", … }, schedule } }  ← 金額は日付ごと（空欄は金額なしの枠）
+ *  { mode: "bulk", text }   ← LINE と同じ書き方のテキストをまとめて入れる（テキスト入力）
  */
 export async function POST(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]/entries">) {
   return handleWithValidation(async () => {
@@ -72,7 +72,8 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]
       } catch (e) {
         throw new BadRequest((e as Error).message);
       }
-      const dates = await addRecurringToSheet(auth, id, session.email, year, { ...r, schedule }, rules.toRegister);
+      const amounts = parseSlotAmounts(r.amountsRaw, occurrences(schedule, year));
+      const dates = await addRecurringToSheet(auth, id, session.email, year, { kind: r.kind, content: r.content, accountTitle: r.accountTitle, amounts, schedule }, rules.toRegister);
       return json({ ok: true, added: dates.length, first: dates[0], last: dates[dates.length - 1] });
     }
 

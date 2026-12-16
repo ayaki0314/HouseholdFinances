@@ -128,39 +128,52 @@ export function occurrences(s: Schedule, year: number): string[] {
   return out.sort();
 }
 
+type SlotOwner = Pick<RecurringItem, "schedule" | "year" | "stoppedAt">;
+
 /**
- * 定期が、スプレッドシートに行を入れている日付（停止済みなら停止した日まで）。
- * 同じ内容・勘定科目の定期を見分けるために、行を探すときはこの日付の行だけを対象にする。
+ * 定期の「枠」の日付：時期から計算した、行を入れる日付の全部（停止していても同じ）。
+ * 登録した最初に、この日付ぶんの行がスプレッドシートに入る。
  */
-export function itemDates(item: { schedule: Schedule; year?: number; stoppedAt?: string }): string[] {
+export function slotDates(item: SlotOwner): string[] {
   const year = item.year ?? Number(startMonthOf(item.schedule).slice(0, 4));
-  const all = occurrences(item.schedule, year);
-  const stopped = item.stoppedAt;
-  return stopped ? all.filter((d) => d <= stopped) : all;
+  return occurrences(item.schedule, year);
 }
 
-/** 行の日付が、その定期の日付に入っているものだけにする */
-export function rowsOfItem<T extends { date: string }>(rows: T[], item: { schedule: Schedule; year?: number; stoppedAt?: string }): T[] {
-  const dates = new Set(itemDates(item));
-  return rows.filter((r) => dates.has(r.date));
+/** 今、スプレッドシートに行が入っているはずの日付（停止していれば、停止した日より前の分だけ） */
+export function rowDates(item: SlotOwner): string[] {
+  const stopped = item.stoppedAt;
+  return stopped ? slotDates(item).filter((d) => d < stopped) : slotDates(item);
 }
 
 /**
- * 同じスプレッドシートで、種類・内容・勘定科目が同じで、入れる日付も重なる定期（他の定期と見分けがつかなくなる）。
- * 時期が違って日付が重ならなければ、同じ内容・科目でも両立できる。
+ * 定期の行を、スプレッドシートの行に結び付ける。
+ * 同じ内容・勘定科目の定期は、同じ日付の行が複数並ぶことがある（重複しても枠は取る仕様）。
+ * その日付で行を持つ定期を登録順（no）に並べ、target が n 番目なら、その日付の n 番目の行（上から順）を target の行とする。
+ * refs は、種類・内容・勘定科目が合う行（日付つき）。
  */
-export function findOverlap(
+export function assignSlotRows<T extends { date: string; month: number; row: number }>(
   items: RecurringItem[],
-  cand: { kind: RecurringKind; content: string; accountTitle: string; spreadsheetId: string; dates: string[] },
-  excludeId?: string,
-): RecurringItem | null {
-  const mine = new Set(cand.dates);
-  for (const it of items) {
-    if (it.id === excludeId || it.spreadsheetId !== cand.spreadsheetId) continue;
-    if (it.kind !== cand.kind || it.content !== cand.content || it.accountTitle !== cand.accountTitle) continue;
-    if (itemDates(it).some((d) => mine.has(d))) return it;
+  target: RecurringItem,
+  refs: T[],
+): Map<string, T> {
+  const same = items
+    .filter(
+      (i) =>
+        i.kind === target.kind &&
+        i.content === target.content &&
+        i.accountTitle === target.accountTitle &&
+        i.spreadsheetId === target.spreadsheetId,
+    )
+    .sort((a, b) => a.no - b.no);
+  const out = new Map<string, T>();
+  for (const date of slotDates(target)) {
+    const holders = same.filter((i) => rowDates(i).includes(date));
+    const rank = holders.findIndex((i) => i.id === target.id);
+    if (rank < 0) continue; // この日付には、target の行が無いはず（停止で消えた分）
+    const rows = refs.filter((r) => r.date === date).sort((a, b) => a.month - b.month || a.row - b.row);
+    if (rows[rank]) out.set(date, rows[rank]);
   }
-  return null;
+  return out;
 }
 
 /** 通知・一覧に出す「いつ」の説明（金額は含めない） */

@@ -4,25 +4,22 @@ import { parseSchedule, type RecurringKind, type Schedule, type Timing } from ".
 import type { NewEntry } from "./types";
 
 /**
- * LINE で送られたテキストを家計簿の行に変換する（ルールベース、AI なし）。
+ * LINE・テキスト入力で送られたテキストを家計簿の行に変換する（ルールベース、AI なし）。
  *
- * 書き方:
- *   2026            ← 年（省略時は今年）
- *   1/1             ← 日付（省略時は今日）。以降の行に適用。途中で何度でも書ける
- *   ご飯、食費、1000                 ← 内容、勘定科目、金額
- *   うち、タバコ、趣味費、640         ← 直前の支出から差し引いて別行にする
- *   田町駅と渋谷駅、交通費、209×2     ← 式もOK
- *   1月売上、臨時収入、1000           ← 収入（臨時）
- *   割り勘、食費、-500                ← マイナスもOK
- *   支出、内容、勘定科目、金額         ← 「支出」は省略できる（上の形と同じ）
- *   内容、臨時収入、金額               ← 収入（臨時）（勘定科目の場所に「臨時収入」と書く）
- *   定期支出、終了月、内容、勘定科目、金額  ← 定期の支出。直前の日付の月から終了月まで、毎月・月末（例：定期支出、12月、家賃、家賃、100000）
- *   定期収入、終了月、内容、金額           ← 定期の収入。同上
- *   （終了月は「12月」「12」「2026-12」「2026年12月」など。定期は末尾に「月初」「月中」「月末」を足すと、その時期に入る。「月初・月末」のように複数も可）
- * 何ヶ月毎・何週間毎などの細かい指定は、アプリの「定期一覧」で直せる。
+ * 書き方（区切りは必ず全角の「、」。金額の「,」はあってもなくても可。日付の行や内容の行は必ず改行する）:
+ *   1/1                                  ← 日付（mm/dd）。省略時は当日。以降の行に適用。途中で何度でも書ける
+ *   ドラッグストア、日用品費、1,000        ← 支出：内容、勘定科目、金額（先頭に「支出、」を付けてもよい）
+ *   うち、飲み物、食費、500               ← 直前の支出から差し引いて別行にする
+ *   収入、1月副業、30000                  ← 収入（臨時）：収入、内容、金額（「収入」は省略不可）
+ *   定期支出、1月、6月、1か月、月末、定期家賃、家賃、50,000
+ *       ← 定期支出、開始月、終了月、頻度、定期、内容、勘定科目、金額
+ *   定期収入、1月、6月、1か月、月末、1月売上、200000
+ *       ← 定期収入、開始月、終了月、頻度、定期、内容、金額
+ *   頻度は「○か月」（1〜12）か「○週間」（1〜4）。定期は、○か月なら月初・月中・月末（「月初・月末」のように複数も可）、
+ *   ○週間なら曜日（月・火・…・日。「月曜」「月曜日」でも可）。開始月・終了月は「1月」「2026-01」「2026年1月」など。
+ * 金額は「209×2」「1000-640」のような式や、「-500」のマイナスも使える。
  */
 
-export const TEMP_INCOME_KEYWORD = "臨時収入";
 /** 臨時収入の行に付ける勘定科目 */
 export const TEMP_INCOME_TITLE = "収入";
 /** 定期収入の行に付ける勘定科目 */
@@ -52,16 +49,16 @@ export interface ParseOptions {
   isValidTitle: (title: string) => boolean;
 }
 
-/** 「、」「，」と、桁区切りではない「,」で区切る */
+/** 全角の「、」だけで区切る（金額の「1,000」の「,」は桁区切りとして残る） */
 export function splitFields(line: string): string[] {
   return line
-    .split(/[、，]|(?<!\d),|,(?!\d{3}(?:\D|$))/)
+    .split("、")
     .map((s) => s.trim())
     .filter((s) => s !== "");
 }
 
 export function looksLikeEntryText(text: string): boolean {
-  return text.split(/\r?\n/).some((l) => splitFields(l).length >= 3);
+  return text.split(/\r?\n/).some((l) => splitFields(l.normalize("NFKC")).length >= 3);
 }
 
 export function parseLineText(text: string, opts: ParseOptions): ParseResult {
@@ -119,14 +116,18 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
       continue;
     }
 
-    // 定期支出、終了月、内容、勘定科目、金額［、月初・月中・月末］ ／ 定期収入、終了月、内容、金額［、…］
-    if ((fields[0] === "定期支出" && (fields.length === 5 || fields.length === 6)) || (fields[0] === "定期収入" && (fields.length === 4 || fields.length === 5))) {
+    // 定期支出、開始月、終了月、頻度、定期、内容、勘定科目、金額 ／ 定期収入、開始月、終了月、頻度、定期、内容、金額
+    if ((fields[0] === "定期支出" && fields.length === 8) || (fields[0] === "定期収入" && fields.length === 7)) {
       const kind: RecurringKind = fields[0] === "定期支出" ? "expense" : "income";
-      const [, endText, content, ...rest] = fields;
+      const [, startText, endText, freqText, whenText, content, ...rest] = fields;
       const title = kind === "expense" ? rest[0] : FIXED_INCOME_TITLE;
       const amount = normalizeAmount(kind === "expense" ? rest[1] : rest[0]);
-      const timingText = kind === "expense" ? rest[2] : rest[1];
+      const startMonth = parseEndMonth(startText, year);
       const endMonth = parseEndMonth(endText, year);
+      if (!startMonth) {
+        errors.push({ line: rawLine, reason: "開始月が読み取れません（例：1月、2026-01）" });
+        continue;
+      }
       if (!endMonth) {
         errors.push({ line: rawLine, reason: "終了月が読み取れません（例：12月、2026-12）" });
         continue;
@@ -139,13 +140,28 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
         errors.push({ line: rawLine, reason: `勘定科目「${title}」は登録されていません` });
         continue;
       }
-      const timings = parseTimings(timingText);
-      if (!timings) {
-        errors.push({ line: rawLine, reason: "時期は「月初」「月中」「月末」で書いてください" });
+      const freq = parseFrequency(freqText);
+      if (!freq) {
+        errors.push({ line: rawLine, reason: "頻度は「1か月」（1〜12）か「2週間」（1〜4）の形で書いてください" });
         continue;
       }
       try {
-        const schedule = parseSchedule({ type: "monthly", everyMonths: 1, timings, startMonth: date.slice(0, 7), endMonth });
+        let schedule: Schedule;
+        if (freq.unit === "month") {
+          const timings = parseTimings(whenText);
+          if (!timings) {
+            errors.push({ line: rawLine, reason: "「○か月」のときの定期は、「月初」「月中」「月末」で書いてください" });
+            continue;
+          }
+          schedule = parseSchedule({ type: "monthly", everyMonths: freq.n, timings, startMonth, endMonth });
+        } else {
+          const weekday = parseWeekday(whenText);
+          if (weekday === null) {
+            errors.push({ line: rawLine, reason: "「○週間」のときの定期は、曜日（月・火・水・木・金・土・日）で書いてください" });
+            continue;
+          }
+          schedule = parseSchedule({ type: "weekly", everyWeeks: freq.n, weekday, startMonth, endMonth });
+        }
         recurrings.push({ kind, content, accountTitle: title, amount, schedule });
       } catch (e) {
         errors.push({ line: rawLine, reason: (e as Error).message });
@@ -157,8 +173,26 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
     if (fields[0] === "定期支出" || fields[0] === "定期収入") {
       errors.push({
         line: rawLine,
-        reason: fields[0] === "定期支出" ? "書き方は「定期支出、終了月、内容、勘定科目、金額」です（内容も必要です）" : "書き方は「定期収入、終了月、内容、金額」です（内容も必要です）",
+        reason:
+          fields[0] === "定期支出"
+            ? "書き方は「定期支出、開始月、終了月、頻度、定期、内容、勘定科目、金額」です"
+            : "書き方は「定期収入、開始月、終了月、頻度、定期、内容、金額」です",
       });
+      continue;
+    }
+
+    // 収入、内容、金額（臨時の収入。「収入」は省略できない）
+    if (fields[0] === "収入") {
+      if (fields.length !== 3) {
+        errors.push({ line: rawLine, reason: "書き方は「収入、内容、金額」です" });
+        continue;
+      }
+      const amount = normalizeAmount(fields[2]);
+      if (!amount) {
+        errors.push({ line: rawLine, reason: "金額が読み取れません" });
+        continue;
+      }
+      entries.push(row({ content: fields[1], accountTitle: TEMP_INCOME_TITLE, date, incomeTemp: amount }));
       continue;
     }
 
@@ -173,10 +207,6 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
         errors.push({ line: rawLine, reason: "金額が読み取れません" });
         continue;
       }
-      if (title === TEMP_INCOME_KEYWORD) {
-        entries.push(row({ content, accountTitle: TEMP_INCOME_TITLE, date, incomeTemp: amount }));
-        continue;
-      }
       if (!opts.isValidTitle(title)) {
         errors.push({ line: rawLine, reason: `勘定科目「${title}」は登録されていません` });
         continue;
@@ -185,7 +215,10 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
       continue;
     }
 
-    errors.push({ line: rawLine, reason: "書き方が読み取れません（内容、勘定科目、金額）" });
+    errors.push({
+      line: rawLine,
+      reason: line.includes(",") && !line.includes("、") ? "区切りは全角の「、」にしてください（例：ご飯、食費、1000）" : "書き方が読み取れません（内容、勘定科目、金額）",
+    });
   }
 
   return { entries, recurrings, errors };
@@ -219,6 +252,22 @@ function parseTimings(text: string | undefined): Timing[] | null {
     if (!out.includes(map[part])) out.push(map[part]);
   }
   return out.length ? out : null;
+}
+
+/** 「1か月」「2ヶ月」「3週間」を読む。月は 1〜12、週は 1〜4 は parseSchedule が確かめる */
+function parseFrequency(text: string | undefined): { unit: "month" | "week"; n: number } | null {
+  const t = (text ?? "").normalize("NFKC").trim();
+  const m = /^(\d{1,2})\s*[かカヶヵケ]月毎?$/.exec(t);
+  if (m) return { unit: "month", n: Number(m[1]) };
+  const w = /^(\d{1,2})\s*週間?毎?$/.exec(t);
+  if (w) return { unit: "week", n: Number(w[1]) };
+  return null;
+}
+
+/** 「月」「月曜」「月曜日」を 0（日）〜6（土）に */
+function parseWeekday(text: string | undefined): number | null {
+  const m = /^([日月火水木金土])(?:曜日?)?$/.exec((text ?? "").normalize("NFKC").trim());
+  return m ? "日月火水木金土".indexOf(m[1]) : null;
 }
 
 function row(p: {

@@ -54,7 +54,7 @@ export function previewText(dates: string[] | null, year: number) {
   if (!dates.length) return `${year}年の中に入る日付がありません。開始の月・終了の月を確認してください。`;
   const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
   const head = dates.slice(0, 4).map(md).join("、");
-  return `${dates.length}件が入ります：${head}${dates.length > 4 ? ` … ${md(dates[dates.length - 1])}` : ""}`;
+  return `${dates.length}回分が追加されます：${head}${dates.length > 4 ? ` … ${md(dates[dates.length - 1])}` : ""}`;
 }
 
 /** 定期の時期の入力欄（月毎か週毎か、いつ入れるか、開始の月、終了の月） */
