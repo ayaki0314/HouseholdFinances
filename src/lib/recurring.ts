@@ -164,6 +164,15 @@ export function rowDates(item: SlotOwner): string[] {
 }
 
 /**
+ * 個別に削除した枠か：枠の日付なのに行が無く、停止で消えた分（停止した日以降）でもないもの。
+ * 収支入力で個別に削除した行とみなし、定期一覧の編集で金額を入れても、行を入れ直さない。
+ */
+export function isDeletedSlot(item: SlotOwner, date: string, hasRow: boolean): boolean {
+  if (hasRow || !slotDates(item).includes(date)) return false;
+  return !(item.stoppedAt && date >= item.stoppedAt);
+}
+
+/**
  * 定期の行を、スプレッドシートの行に結び付ける。
  * 同じ内容・勘定科目の定期は、同じ日付の行が複数並ぶことがある（重複しても枠は取る仕様）。
  * その日付で行を持つ定期を登録順（no）に並べ、target が n 番目なら、その日付の n 番目の行（上から順）を target の行とする。

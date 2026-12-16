@@ -3,7 +3,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client/api";
 import type { Me } from "@/lib/client/types";
-import { occurrences, parseSchedule, scheduleLabel, slotDates, startMonthOf, weekdayOfDate, weekdaysOf, type RecurringItem } from "@/lib/recurring";
+import { isDeletedSlot, occurrences, parseSchedule, scheduleLabel, slotDates, startMonthOf, weekdayOfDate, weekdaysOf, type RecurringItem } from "@/lib/recurring";
 import { useAccountTitles } from "./AccountTitlesDialog";
 import { BulkForm, RecurringForm } from "./EntryForm";
 import { Footer } from "./Footer";
@@ -204,6 +204,10 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
   const [weekdayAmounts, setWeekdayAmounts] = useState<Record<number, string>>({});
   /** 週毎：金額欄を触った曜日（触っていない曜日は、スプレッドシートの今の金額のまま） */
   const [touched, setTouched] = useState<Set<number>>(new Set());
+  /** スプレッドシートに行がある枠の日付 */
+  const [withRows, setWithRows] = useState<Set<string> | null>(null);
+  /** 収支入力で個別に削除した枠の日付（編集で金額を入れても、行を入れ直さない） */
+  const deleted = new Set(withRows ? slotDates(item).filter((d) => isDeletedSlot(item, d, withRows.has(d))) : []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -211,6 +215,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
     api<{ slots: SlotRead[] }>(`/api/recurring?id=${encodeURIComponent(item.id)}`)
       .then((r) => {
         setAmounts(Object.fromEntries(r.slots.map((s) => [s.date, showAmount(s.amount)])));
+        setWithRows(new Set(r.slots.filter((s) => s.hasRow).map((s) => s.date)));
         const byWeekday: Record<number, string> = {};
         for (const w of new Set(r.slots.map((s) => weekdayOfDate(s.date)))) {
           const vals = [...new Set(r.slots.filter((s) => s.hasRow && weekdayOfDate(s.date) === w).map((s) => showAmount(s.amount)))];
@@ -223,10 +228,11 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
 
   /** 保存する日付ごとの金額。週毎は、触った曜日の日付全部と、終了月を後ろにして増えた日付だけ送る */
   function amountsToSave(ds: string[], current: Record<string, string>): Record<string, string> {
-    if (!weekdays) return Object.fromEntries(ds.map((d) => [d, (current[d] ?? "").trim()]));
+    if (!weekdays) return Object.fromEntries(ds.filter((d) => !deleted.has(d)).map((d) => [d, (current[d] ?? "").trim()]));
     const old = new Set(slotDates(item));
     const out: Record<string, string> = {};
     for (const d of ds) {
+      if (deleted.has(d)) continue;
       const w = weekdayOfDate(d);
       const v = (weekdayAmounts[w] ?? "").trim();
       if (touched.has(w) || (!old.has(d) && v)) out[d] = v;
@@ -298,7 +304,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
       {dates && dates.length > 0 && weekdays && (
         <div className="space-y-1">
           <p className="text-xs font-semibold text-muted">
-            選択した曜日ごとの金額（{dates.length}回分。入れて保存すると、その曜日の全部の日付に入ります。触っていない曜日は、スプレッドシートの今の金額のままです）
+            選択した曜日ごとの金額（{dates.length}回分。入れて保存すると、その曜日の全部の日付に入ります（個別に削除した日付には入りません）。触っていない曜日は、スプレッドシートの今の金額のままです）
           </p>
           {amounts ? (
             <WeekdayAmounts
@@ -318,7 +324,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
       {dates && dates.length > 0 && !weekdays && (
         <div className="space-y-1">
           <p className="text-xs font-semibold text-muted">日付ごとの金額（{dates.length}回分。スプレッドシートの今の金額です。確定した金額を入れて保存します）</p>
-          {amounts ? <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} /> : <div className="h-24 animate-pulse rounded-xl bg-black/[0.03]" aria-label="読み込み中" />}
+          {amounts ? <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} deleted={deleted} /> : <div className="h-24 animate-pulse rounded-xl bg-black/[0.03]" aria-label="読み込み中" />}
         </div>
       )}
       <p className="rounded-xl bg-black/[0.03] p-2 text-[11px] text-muted">

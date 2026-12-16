@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignSlotRows, occurrences, parseSchedule, registeredKindOfRow, rowDates, scheduleLabel, slotDates, type RecurringItem } from "../src/lib/recurring";
+import { assignSlotRows, isDeletedSlot, occurrences, parseSchedule, registeredKindOfRow, rowDates, scheduleLabel, slotDates, type RecurringItem } from "../src/lib/recurring";
 
 describe("定期の日付", () => {
   it("2ヶ月毎・月中と月末なら 1/15, 1/31, 3/15, 3/31 …", () => {
@@ -143,5 +143,25 @@ describe("収支入力の編集：登録中の定期の行か", () => {
     expect(registeredKindOfRow(items, row({ expense: "98000" }, "家賃", "家賃"), "s1")).toBeNull();
     expect(registeredKindOfRow(items, row({ expenseFixed: "98000" }, "駐車場", "家賃"), "s1")).toBeNull();
     expect(registeredKindOfRow(items, row({ expenseFixed: "98000" }, "家賃", "家賃"), "s2")).toBeNull();
+  });
+});
+
+describe("個別に削除した枠", () => {
+  const schedule = parseSchedule({ type: "monthly", everyMonths: 1, timings: ["end"], startMonth: "2026-01", endMonth: "2026-04" });
+  const base = { schedule, year: 2026 };
+
+  it("停止していなければ、行が無い枠の日付は個別に削除した枠", () => {
+    expect(isDeletedSlot(base, "2026-02-28", false)).toBe(true);
+    expect(isDeletedSlot(base, "2026-02-28", true)).toBe(false);
+  });
+
+  it("停止した日以降の行が無い枠は、停止で消えた分（入れ直せる）。それより前は個別に削除した枠", () => {
+    const stopped = { ...base, stoppedAt: "2026-03-10" };
+    expect(isDeletedSlot(stopped, "2026-03-31", false)).toBe(false);
+    expect(isDeletedSlot(stopped, "2026-02-28", false)).toBe(true);
+  });
+
+  it("枠に無い日付（終了月を後ろにして増えた日付など）は対象外", () => {
+    expect(isDeletedSlot(base, "2026-05-31", false)).toBe(false);
   });
 });

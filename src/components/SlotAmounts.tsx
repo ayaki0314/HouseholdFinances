@@ -19,10 +19,13 @@ export function SlotAmounts({
   dates,
   amounts,
   onChange,
+  deleted,
 }: {
   dates: string[];
   amounts: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
+  /** 収支入力で個別に削除した日付（入力できない） */
+  deleted?: Set<string>;
 }) {
   return (
     <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-xl bg-black/[0.03] p-2">
@@ -32,9 +35,10 @@ export function SlotAmounts({
           <input
             className="input tabular-nums"
             inputMode="decimal"
-            placeholder="金額（空欄なら枠だけ）"
+            placeholder={deleted?.has(d) ? "削除済み" : "金額（空欄なら枠だけ）"}
             aria-label={`${slotLabel(d)}の金額`}
-            value={amounts[d] ?? ""}
+            disabled={deleted?.has(d)}
+            value={deleted?.has(d) ? "" : (amounts[d] ?? "")}
             onChange={(e) => onChange({ ...amounts, [d]: e.target.value })}
           />
         </label>

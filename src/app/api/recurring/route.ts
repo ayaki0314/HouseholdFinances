@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { todayIso } from "@/lib/date";
-import { assignSlotRows, occurrences, parseSchedule, slotDates, startMonthOf, type RecurringItem } from "@/lib/recurring";
+import { assignSlotRows, isDeletedSlot, occurrences, parseSchedule, slotDates, startMonthOf, type RecurringItem } from "@/lib/recurring";
 import { requireGoogle } from "@/lib/server/google";
 import { BadRequest, handleWithValidation, json } from "@/lib/server/http";
 import { titleRules } from "@/lib/server/recurringService";
@@ -107,12 +107,14 @@ export async function PATCH(req: NextRequest) {
     const dropped = oldDates.filter((d) => !newDates.includes(d)).map((d) => rows.get(d)).filter((r): r is RecurringRowRef => Boolean(r));
     const removed = await deleteRecurringRows(auth, item.spreadsheetId, dropped, "0000-00-00");
 
-    // ③ 行の無い枠に、行を足す：金額を入れた枠、または終了月を後ろにして増えた枠（停止中の枠は金額があるときだけ）
+    // ③ 行の無い枠に、行を足す：停止で消えた枠に金額を入れたとき、または終了月を後ろにして増えた枠（停止中の枠は金額があるときだけ）
+    //    収支入力で個別に削除した枠（停止した日より前で、行が無い日付）は、金額を入れても入れ直さない
     let added = 0;
     let resume = false;
     const adds = [];
     for (const d of newDates) {
       if (rows.has(d)) continue;
+      if (isDeletedSlot(item, d, false)) continue;
       const amount = amounts[d] ?? "0";
       const filled = amount !== "0";
       const inStoppedRange = Boolean(stoppedAt) && d >= stoppedAt!;

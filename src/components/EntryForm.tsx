@@ -414,7 +414,7 @@ function EditBody({ onClose, onSaved, spreadsheetId, year, month, editing, title
       </div>
       {fixed && (
         <p className="rounded-xl bg-indigo-50 p-2 text-[11px] text-indigo-900">
-          定期のデータです。登録中の定期のデータは金額のみ変更できます。編集や削除は<Link href={`/recurring?id=${encodeURIComponent(spreadsheetId)}`} className="font-semibold underline">定期一覧</Link>でもできます。
+          こちらは定期のデータです。登録中の定期のデータは個別で金額の変更と削除の操作ができます。全体の変更などは、<Link href={`/recurring?id=${encodeURIComponent(spreadsheetId)}`} className="font-semibold underline">定期一覧</Link>でできます。
         </p>
       )}
       <Err text={error} />
