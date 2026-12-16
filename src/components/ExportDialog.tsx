@@ -1,10 +1,11 @@
 "use client";
 import { useState } from "react";
 import { api } from "@/lib/client/api";
+import { backupName } from "@/lib/backup";
 import { Message } from "./Message";
 import { Modal } from "./Modal";
 
-/** データ出力：今のスプレッドシートを、①端末にダウンロード ②メールで送る ③Google ドライブに複製 */
+/** データ出力：今のスプレッドシートを、端末にダウンロード・ファイルを共有する・Google ドライブに複製 */
 export function ExportDialog({ open, onClose, spreadsheetId, spreadsheetName }: { open: boolean; onClose: () => void; spreadsheetId?: string; spreadsheetName?: string }) {
   return (
     <Modal open={open} onClose={onClose} title="データ出力">
@@ -90,25 +91,19 @@ function ExportBody({ spreadsheetId, spreadsheetName }: { spreadsheetId?: string
   const off = !spreadsheetId || busy !== null;
   return (
     <div className="space-y-3 text-sm">
-      <p className="text-xs text-muted">
-        「{spreadsheetName ?? "家計簿"}」の複製を「〇〇年家計簿_△△_20261201_buckup」という名前で作ります。
-      </p>
+      {spreadsheetName && <p className="text-xs text-muted">{backupName(spreadsheetName)}</p>}
       <div className="space-y-2">
         <button className="btn-ghost w-full !justify-start px-4 py-3 text-left" disabled={off} onClick={download}>
-          ① ファイルのダウンロード{busy === "download" && "（準備中…）"}
+          ファイルのダウンロード{busy === "download" && "（準備中…）"}
         </button>
         <button className="btn-ghost w-full !justify-start px-4 py-3 text-left" disabled={off} onClick={mail}>
-          ② メールでファイルを送信{busy === "mail" && "（準備中…）"}
+          ファイルを共有する{busy === "mail" && "（準備中…）"}
         </button>
         <button className="btn-ghost w-full !justify-start px-4 py-3 text-left" disabled={off} onClick={drive}>
-          ③ Google ドライブに複製{busy === "drive" && "（作成中…）"}
+          Google ドライブに複製{busy === "drive" && "（作成中…）"}
         </button>
       </div>
       {!spreadsheetId && <p className="text-xs text-muted">HOME でスプレッドシートを選んでから開いてください。</p>}
-      <p className="text-[11px] text-muted">
-        ①②は Excel 形式（.xlsx）のファイルです。②は、対応している端末では共有の画面でメールアプリを選び、
-        対応していない端末では、ファイルを保存してメールアプリを開くので、保存したファイルを添付してください。
-      </p>
       {msg && <Message text={msg.text} tone={msg.ok ? "ok" : "error"} onClose={() => setMsg(null)} />}
     </div>
   );

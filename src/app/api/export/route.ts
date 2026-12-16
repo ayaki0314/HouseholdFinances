@@ -16,7 +16,7 @@ async function target(req: NextRequest, idFrom: "query" | "body") {
 }
 
 /**
- * ①ファイルのダウンロード／②メールで送る：スプレッドシートを xlsx にして返す。
+ * ファイルのダウンロード／ファイルを共有する：スプレッドシートを xlsx にして返す。
  * 名前は「〇〇年家計簿_△△_yyyymmdd_buckup」（端末に保存するときの名前は X-File-Name、Drive の名前は X-Backup-Name）。
  * Drive にはファイルを作らない（内容は、複製と同じ）。
  */
@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-/** ③Google ドライブに複製：「〇〇年家計簿_△△_yyyymmdd_buckup」で、今のスプレッドシートと同じフォルダに置く */
+/** Google ドライブに複製：「〇〇年家計簿_△△_yyyymmdd_buckup」で、今のスプレッドシートと同じフォルダに置く */
 export async function POST(req: NextRequest) {
   return handleWithValidation(async () => {
     const { session, auth, id, backup } = await target(req, "body");
