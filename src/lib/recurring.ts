@@ -173,6 +173,31 @@ export function isDeletedSlot(item: SlotOwner, date: string, hasRow: boolean): b
 }
 
 /**
+ * 週毎の定期の編集：曜日の金額欄に出す金額。その曜日の行でいちばん多い金額（同数なら日付の早い方）。行が無ければ空欄。
+ * 金額 0 の枠（空欄）は数えない。
+ */
+export function commonAmount(values: string[]): string {
+  const filled = values.filter((v) => v !== "" && v !== "0");
+  const count = new Map<string, number>();
+  for (const v of filled) count.set(v, (count.get(v) ?? 0) + 1);
+  let best = "";
+  let max = 0;
+  for (const v of filled) {
+    const n = count.get(v)!;
+    if (n > max) {
+      best = v;
+      max = n;
+    }
+  }
+  return best;
+}
+
+/** 週毎の定期の編集：曜日の金額を変えたとき、その行を書き換えるか。いちばん多い金額のままの行と金額 0 の枠だけ書き換え、ほかと違う金額の行（個別に変えた行）は残す */
+export function followsCommonAmount(current: string, common: string): boolean {
+  return current === "" || current === "0" || current === common;
+}
+
+/**
  * 定期の行を、スプレッドシートの行に結び付ける。
  * 同じ内容・勘定科目の定期は、同じ日付の行が複数並ぶことがある（重複しても枠は取る仕様）。
  * その日付で行を持つ定期を登録順（no）に並べ、target が n 番目なら、その日付の n 番目の行（上から順）を target の行とする。

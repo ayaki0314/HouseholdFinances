@@ -3,7 +3,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client/api";
 import type { Me } from "@/lib/client/types";
-import { isDeletedSlot, occurrences, parseSchedule, scheduleLabel, slotDates, startMonthOf, weekdayOfDate, weekdaysOf, type RecurringItem } from "@/lib/recurring";
+import { commonAmount, followsCommonAmount, isDeletedSlot, occurrences, parseSchedule, scheduleLabel, slotDates, startMonthOf, weekdayOfDate, weekdaysOf, type RecurringItem } from "@/lib/recurring";
 import { useAccountTitles } from "./AccountTitlesDialog";
 import { BulkForm, RecurringForm } from "./EntryForm";
 import { Footer } from "./Footer";
@@ -202,6 +202,8 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
   /** 週毎：選択した曜日ごとの金額（その曜日の行の金額が全部同じなら、その金額を出す） */
   const weekdays = item.schedule.type === "weekly" ? weekdaysOf(item.schedule) : null;
   const [weekdayAmounts, setWeekdayAmounts] = useState<Record<number, string>>({});
+  /** 週毎：読み込んだときの、曜日ごとのいちばん多い金額（これと違う金額の行は、個別に変えた行として残す） */
+  const [commonByWeekday, setCommonByWeekday] = useState<Record<number, string>>({});
   /** 週毎：金額欄を触った曜日（触っていない曜日は、スプレッドシートの今の金額のまま） */
   const [touched, setTouched] = useState<Set<number>>(new Set());
   /** スプレッドシートに行がある枠の日付 */
@@ -218,15 +220,18 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
         setWithRows(new Set(r.slots.filter((s) => s.hasRow).map((s) => s.date)));
         const byWeekday: Record<number, string> = {};
         for (const w of new Set(r.slots.map((s) => weekdayOfDate(s.date)))) {
-          const vals = [...new Set(r.slots.filter((s) => s.hasRow && weekdayOfDate(s.date) === w).map((s) => showAmount(s.amount)))];
-          if (vals.length === 1) byWeekday[w] = vals[0];
+          byWeekday[w] = commonAmount(r.slots.filter((s) => s.hasRow && weekdayOfDate(s.date) === w).map((s) => showAmount(s.amount)));
         }
         setWeekdayAmounts(byWeekday);
+        setCommonByWeekday(byWeekday);
       })
       .catch((e) => setError((e as Error).message));
   }, [item.id]);
 
-  /** 保存する日付ごとの金額。週毎は、触った曜日の日付全部と、終了月を後ろにして増えた日付だけ送る */
+  /**
+   * 保存する日付ごとの金額。週毎は、触った曜日の日付（個別に変えた金額の行は除く）と、終了月を後ろにして増えた日付だけ送る。
+   * 個別に変えた行：その曜日でいちばん多い金額と違う金額の行（金額 0 の枠は除く）
+   */
   function amountsToSave(ds: string[], current: Record<string, string>): Record<string, string> {
     if (!weekdays) return Object.fromEntries(ds.filter((d) => !deleted.has(d)).map((d) => [d, (current[d] ?? "").trim()]));
     const old = new Set(slotDates(item));
@@ -235,7 +240,12 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
       if (deleted.has(d)) continue;
       const w = weekdayOfDate(d);
       const v = (weekdayAmounts[w] ?? "").trim();
-      if (touched.has(w) || (!old.has(d) && v)) out[d] = v;
+      if (!old.has(d)) {
+        if (v) out[d] = v;
+        continue;
+      }
+      const hasRow = withRows?.has(d) ?? false;
+      if (touched.has(w) && (!hasRow || followsCommonAmount(current[d] ?? "", commonByWeekday[w] ?? ""))) out[d] = v;
     }
     return out;
   }
@@ -304,13 +314,13 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
       {dates && dates.length > 0 && weekdays && (
         <div className="space-y-1">
           <p className="text-xs font-semibold text-muted">
-            選択した曜日ごとの金額（{dates.length}回分。入れて保存すると、その曜日の全部の日付に入ります（個別に削除した日付には入りません）。触っていない曜日は、スプレッドシートの今の金額のままです）
+            選択した曜日ごとの金額（{dates.length}回分。入れて保存すると、その曜日の日付に入ります（個別に変えた金額の行と、個別に削除した日付には入りません）。触っていない曜日は、スプレッドシートの今の金額のままです）
           </p>
           {amounts ? (
             <WeekdayAmounts
               weekdays={weekdays}
               amounts={weekdayAmounts}
-              placeholder="日付ごとに違う金額／空欄"
+              placeholder="金額（空欄なら枠だけ）"
               onChange={(next) => {
                 setTouched(new Set([...touched, ...weekdays.filter((w) => (next[w] ?? "") !== (weekdayAmounts[w] ?? ""))]));
                 setWeekdayAmounts(next);

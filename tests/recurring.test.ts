@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignSlotRows, isDeletedSlot, occurrences, parseSchedule, registeredKindOfRow, rowDates, scheduleLabel, slotDates, type RecurringItem } from "../src/lib/recurring";
+import { assignSlotRows, commonAmount, followsCommonAmount, isDeletedSlot, occurrences, parseSchedule, registeredKindOfRow, rowDates, scheduleLabel, slotDates, type RecurringItem } from "../src/lib/recurring";
 
 describe("定期の日付", () => {
   it("2ヶ月毎・月中と月末なら 1/15, 1/31, 3/15, 3/31 …", () => {
@@ -163,5 +163,19 @@ describe("個別に削除した枠", () => {
 
   it("枠に無い日付（終了月を後ろにして増えた日付など）は対象外", () => {
     expect(isDeletedSlot(base, "2026-05-31", false)).toBe(false);
+  });
+});
+
+describe("週毎の定期の編集：個別に変えた金額を上書きしない", () => {
+  it("曜日の金額欄には、いちばん多い金額を出す（金額 0 の枠は数えない）", () => {
+    expect(commonAmount(["1000", "1500", "1000", "1000"])).toBe("1000");
+    expect(commonAmount(["", "0", "800"])).toBe("800");
+    expect(commonAmount([])).toBe("");
+  });
+
+  it("いちばん多い金額のままの行と枠だけ書き換え、違う金額の行は残す", () => {
+    expect(followsCommonAmount("1000", "1000")).toBe(true);
+    expect(followsCommonAmount("", "1000")).toBe(true);
+    expect(followsCommonAmount("1500", "1000")).toBe(false);
   });
 });
