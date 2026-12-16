@@ -41,11 +41,6 @@ export async function findUserByLineId(lineUserId: string): Promise<UserDoc | nu
   return q.empty ? null : (q.docs[0].data() as UserDoc);
 }
 
-export async function listLineUsers(): Promise<UserDoc[]> {
-  const q = await db().collection(COL.users).where("lineUserId", "!=", null).get();
-  return q.docs.map((d) => d.data() as UserDoc).filter((u) => u.lineUserId);
-}
-
 /** LINE 連携コード（6 桁、10 分有効）を発行 */
 export async function issueLinkCode(email: string): Promise<string> {
   const code = String(randomInt(100000, 1000000));

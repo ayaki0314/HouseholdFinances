@@ -264,11 +264,12 @@ Cloud Scheduler の利用には、Google Cloud の請求先アカウント（ク
 | 名前 | 頻度（cron） | URL | 内容 |
 |---|---|---|---|
 | `hf-month-end` | `0 15 * * *` | `https://<本番URL>/api/cron/month-end` | 毎日 15:00（月末の前日だけ送信）。定期の内容と時期（金額なし） |
-| `hf-login-reminder` | `0 12 * * *` | `https://<本番URL>/api/cron/login-reminder` | 毎日 12:00。共有・未反映のログイン催促 |
 
 `Authorization` の値は `Bearer ` のあとに半角スペースを 1 つ入れ、続けて `CRON_SECRET` をそのまま貼ります。
 
 > 以前の手順で `hf-recurring-end` を作っていた場合は、不要になったので削除してかまいません（残っていても何もしません）。
+
+> 以前の手順で `hf-login-reminder`（毎日 12:00 のログイン催促）を作っていた場合も、不要になったので削除してかまいません（残っていても何もしません）。共有待ちは、共有した時点で LINE 連携済みの相手にだけ 1 回知らせます。
 
 > 以前の手順で `hf-weekly`（週間通知）を作っていた場合も、不要になったので削除してかまいません。支出の金額は Firestore に保存しないため、週間通知は廃止しました。
 
@@ -284,8 +285,7 @@ mk() {
     --uri="$APP/api/cron/$1" --http-method=POST \
     --headers="Authorization=Bearer $SECRET"
 }
-mk month-end      "0 15 * * *"
-mk login-reminder "0 12 * * *"
+mk month-end "0 15 * * *"
 ```
 
 ### 6-4. 試す

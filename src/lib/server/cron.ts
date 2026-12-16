@@ -3,20 +3,16 @@ import { addDaysIso, fromIso, lastDayOfMonth, todayIso } from "../date";
 import { scheduleLabel, type RecurringItem } from "../recurring";
 import { env } from "./env";
 import { push } from "./line";
-import {
-  getUser,
-  listAllActiveRecurring,
-  listLineUsers,
-  listPendingEntries,
-} from "./store";
+import { getUser, listAllActiveRecurring } from "./store";
 
 /**
  * 定期通知。Cloud Scheduler（タイムゾーン Asia/Tokyo）から呼ぶ。
  *   weekly         （廃止。残っていても何もしません）
  *   month-end      毎日 15:00   月末の前日だけ、定期の収入・支出の内容（金額なし）を送る
  *   recurring-end  （廃止。残っていても何もしない）
- *   login-reminder 毎日 12:00   共有待ち・未反映の LINE 入力がある人にログインを促す
- * プッシュ通知は無料枠（月 200 通）を使うので、1 人につき 1 回 1 通にまとめている。
+ *   login-reminder （廃止。残っていても何もしない）
+ * 共有待ちの通知は、共有した時点で、共有された側が LINE 連携済みのときだけ 1 回送る（/api/share）。
+ * LINE 連携していない人には、プッシュ通知は送らない。
  */
 export type CronJob = "recurring-end" | "weekly" | "month-end" | "login-reminder";
 
@@ -29,7 +25,7 @@ export async function runCron(job: CronJob, now = new Date()) {
     case "month-end":
       return monthEndEve(now);
     case "login-reminder":
-      return loginReminder();
+      return { sent: 0, skipped: "廃止されました（共有待ちは共有した時点で 1 回だけ LINE で知らせます）" };
   }
 }
 
@@ -68,18 +64,4 @@ async function monthEndEve(now: Date) {
   }
   // 終了の月を過ぎた定期は、通知の対象から外れるだけで、一覧には残る（削除は定期一覧から）
   return { sent, finished };
-}
-
-async function loginReminder() {
-  let sent = 0;
-  for (const user of await listLineUsers()) {
-    const pending = user.sharePending ? 0 : (await listPendingEntries(user.email)).length;
-    if (!user.sharePending && !pending) continue;
-    const reason = user.sharePending
-      ? "共有されたスプレッドシートがあります。"
-      : `LINEで受け付けた${pending}件がまだスプレッドシートに反映されていません。`;
-    await push(user.lineUserId!, `${reason}\nアプリにログインして確認してください。\n${env.appUrl}`);
-    sent++;
-  }
-  return { sent };
 }
