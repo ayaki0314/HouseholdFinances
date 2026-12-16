@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client/api";
+import { Message } from "./Message";
 import { Modal } from "./Modal";
 
 interface Titles {
@@ -109,7 +110,7 @@ export function AccountTitlesDialog({ open, onClose, spreadsheetId }: { open: bo
           追加
         </button>
       </form>
-      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      <Message text={error} tone="error" onClose={() => setError(null)} className="mt-3" />
     </Modal>
   );
 }

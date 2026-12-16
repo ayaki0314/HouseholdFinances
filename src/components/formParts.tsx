@@ -68,15 +68,16 @@ export function DateInput({ value, onChange, year, label = "日付" }: { value: 
   );
 }
 
-export function Seg<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: [T, string][] }) {
+export function Seg<T extends string>({ value, onChange, options, disabled }: { value: T; onChange: (v: T) => void; options: [T, string][]; disabled?: boolean }) {
   return (
     <div className="grid gap-1 rounded-full bg-black/5 p-1" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
       {options.map(([v, label]) => (
         <button
           key={v}
           type="button"
+          disabled={disabled}
           onClick={() => onChange(v)}
-          className={`rounded-full px-2 py-1.5 text-xs font-semibold transition ${value === v ? "bg-white shadow text-indigo-700" : "text-muted"}`}
+          className={`rounded-full px-2 py-1.5 text-xs font-semibold transition ${value === v ? "bg-white shadow text-indigo-700" : "text-muted"} ${disabled ? "cursor-default opacity-60" : ""}`}
         >
           {label}
         </button>

@@ -309,7 +309,7 @@ function LineDialog({ open, onClose, linked }: { open: boolean; onClose: () => v
           <p className="mt-1 select-all text-2xl font-bold tracking-widest text-indigo-700">連携 {code}</p>
         </div>
       )}
-      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      <Message text={error} tone="error" onClose={() => setError(null)} className="mt-3" />
     </Modal>
   );
 }

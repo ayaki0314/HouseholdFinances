@@ -3,13 +3,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client/api";
 import type { Me } from "@/lib/client/types";
-import { commonAmount, followsCommonAmount, isDeletedSlot, occurrences, parseSchedule, scheduleLabel, slotDates, startMonthOf, weekdayOfDate, weekdaysOf, type RecurringItem } from "@/lib/recurring";
+import { commonAmount, followsCommonAmount, isDeletedSlot, occurrences, parseSchedule, scheduleLabel, slotDates, weekdayOfDate, weekdaysOf, type RecurringItem } from "@/lib/recurring";
 import { useAccountTitles } from "./AccountTitlesDialog";
 import { BulkForm, RecurringForm } from "./EntryForm";
 import { Footer } from "./Footer";
 import { HomeIcon } from "./HomeIcon";
-import { Err, TitleSelect } from "./formParts";
-import { SlotAmounts, WeekdayAmounts, showAmount } from "./SlotAmounts";
+import { Err, Seg, TitleSelect } from "./formParts";
+import { ScheduleFields, fromSchedule } from "./ScheduleFields";
+import { BulkSet, SlotAmounts, WeekdayAmounts, showAmount } from "./SlotAmounts";
 import { Message } from "./Message";
 import { Modal } from "./Modal";
 
@@ -250,6 +251,16 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
     return out;
   }
 
+  /** 一括セット：下の金額欄に全部同じ金額を入れる（月毎は、個別に削除した日付を除く全部の日付。週毎は、選択した全部の曜日） */
+  function bulkSet(v: string) {
+    if (weekdays) {
+      setWeekdayAmounts(Object.fromEntries(weekdays.map((w) => [w, v])));
+      setTouched(new Set(weekdays));
+    } else {
+      setAmounts((prev) => ({ ...(prev ?? {}), ...Object.fromEntries((dates ?? []).filter((d) => !deleted.has(d)).map((d) => [d, v])) }));
+    }
+  }
+
   // 終了月を変えると、枠（日付）が増減する
   let dates: string[] | null = null;
   try {
@@ -257,7 +268,6 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
   } catch {
     dates = null;
   }
-  const startMonth = startMonthOf(item.schedule);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -290,32 +300,26 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
 
   return (
     <form onSubmit={save} className="space-y-3 text-sm">
-      <p className="text-xs font-semibold text-muted">{item.kind === "income" ? "定期の収入" : "定期の支出"}　{scheduleLabel(item.schedule)}</p>
       {item.stoppedAt && (
         <p className="rounded-xl bg-amber-50 p-2 text-xs text-amber-900">
           停止中です（{item.stoppedAt.slice(5).replace("-", "/")}）。停止した日以降の枠に金額を入れて保存すると、停止を解除して再開します。
         </p>
       )}
+      {/* 追加の画面と同じ並び。変えられない項目（収入か支出・月毎か週毎・開始の月など）は表示だけ */}
+      <Seg value={item.kind} onChange={() => undefined} options={[["expense", "支出"], ["income", "収入"]]} disabled />
       {item.kind === "expense" && <TitleSelect titles={titles} value={accountTitle} onChange={setAccountTitle} />}
       <label className="block">
         <span className="mb-1 block text-xs font-semibold text-muted">内容</span>
         <input className="input" required value={content} onChange={(e) => setContent(e.target.value)} />
       </label>
-      <div className="grid grid-cols-2 items-end gap-3">
-        <label className="block min-w-0">
-          <span className="mb-1 block text-xs font-semibold text-muted">開始の月（変更できません）</span>
-          <input className="input" type="month" value={startMonth} disabled readOnly />
-        </label>
-        <label className="block min-w-0">
-          <span className="mb-1 block text-xs font-semibold text-muted">終了の月</span>
-          <input className="input" type="month" required value={endMonth} min={startMonth} max={`${year}-12`} onChange={(e) => setEndMonth(e.target.value)} />
-        </label>
-      </div>
+      <ScheduleFields locked value={{ ...fromSchedule(item.schedule), endMonth }} onChange={(v) => setEndMonth(v.endMonth)} year={year} />
+      {dates && <p className={`rounded-xl p-2 text-xs ${dates.length ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{dates.length ? `${dates.length}回分` : `${year}年の中に入る日付がありません。終了の月を確認してください。`}</p>}
       {dates && dates.length > 0 && weekdays && (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <p className="text-xs font-semibold text-muted">
             選択した曜日ごとの金額（{dates.length}回分。入れて保存すると、その曜日の日付に入ります（個別に変えた金額の行と、個別に削除した日付には入りません）。触っていない曜日は、スプレッドシートの今の金額のままです）
           </p>
+          {amounts && <BulkSet onSet={bulkSet} />}
           {amounts ? (
             <WeekdayAmounts
               weekdays={weekdays}
@@ -332,8 +336,9 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
         </div>
       )}
       {dates && dates.length > 0 && !weekdays && (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <p className="text-xs font-semibold text-muted">日付ごとの金額（{dates.length}回分。スプレッドシートの今の金額です。確定した金額を入れて保存します）</p>
+          {amounts && <BulkSet onSet={bulkSet} />}
           {amounts ? <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} deleted={deleted} /> : <div className="h-24 animate-pulse rounded-xl bg-black/[0.03]" aria-label="読み込み中" />}
         </div>
       )}

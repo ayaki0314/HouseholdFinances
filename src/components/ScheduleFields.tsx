@@ -59,19 +59,30 @@ export function previewText(dates: string[] | null, year: number) {
 }
 
 /** 定期の時期の入力欄（月毎か週毎か、いつ入れるか、開始の月、終了の月） */
-export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm; onChange: (v: ScheduleForm) => void; year: number }) {
+export function ScheduleFields({
+  value,
+  onChange,
+  year,
+  locked = false,
+}: {
+  value: ScheduleForm;
+  onChange: (v: ScheduleForm) => void;
+  year: number;
+  /** 定期の編集：開始の月・月毎か週毎・頻度・曜日などは変えられない（表示だけ。終了の月だけ変えられる） */
+  locked?: boolean;
+}) {
   const set = <K extends keyof ScheduleForm>(k: K, v: ScheduleForm[K]) => onChange({ ...value, [k]: v });
   const toggle = (t: Timing) => set("timings", value.timings.includes(t) ? value.timings.filter((x) => x !== t) : [...value.timings, t]);
   const toggleWeekday = (w: number) =>
     set("weekdays", (value.weekdays.includes(w) ? value.weekdays.filter((x) => x !== w) : [...value.weekdays, w]).sort((a, b) => a - b));
   return (
     <div className="space-y-3">
-      <Seg value={value.cycle} onChange={(v) => set("cycle", v)} options={[["monthly", "月毎"], ["weekly", "週毎"]]} />
+      <Seg value={value.cycle} onChange={(v) => set("cycle", v)} options={[["monthly", "月毎"], ["weekly", "週毎"]]} disabled={locked} />
       {value.cycle === "monthly" ? (
         <>
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-muted">何ヶ月毎か（1〜12）</span>
-            <select className="input" value={value.everyMonths} onChange={(e) => set("everyMonths", Number(e.target.value))}>
+            <select className="input" disabled={locked} value={value.everyMonths} onChange={(e) => set("everyMonths", Number(e.target.value))}>
               {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
                 <option key={n} value={n}>
                   {n === 1 ? "毎月" : `${n}ヶ月毎`}
@@ -84,7 +95,7 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
             <div className="flex flex-wrap gap-3">
               {TIMINGS.map(([t, label]) => (
                 <label key={t} className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={value.timings.includes(t)} onChange={() => toggle(t)} />
+                  <input type="checkbox" disabled={locked} checked={value.timings.includes(t)} onChange={() => toggle(t)} />
                   {label}
                 </label>
               ))}
@@ -95,7 +106,7 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
         <>
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-muted">何週間毎か（1〜4）</span>
-            <select className="input" value={value.everyWeeks} onChange={(e) => set("everyWeeks", Number(e.target.value))}>
+            <select className="input" disabled={locked} value={value.everyWeeks} onChange={(e) => set("everyWeeks", Number(e.target.value))}>
               {[1, 2, 3, 4].map((n) => (
                 <option key={n} value={n}>
                   {n}週間毎
@@ -108,7 +119,7 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
             <div className="flex flex-wrap gap-x-3 gap-y-2">
               {WEEKDAYS.map((w, i) => (
                 <label key={w} className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={value.weekdays.includes(i)} onChange={() => toggleWeekday(i)} />
+                  <input type="checkbox" disabled={locked} checked={value.weekdays.includes(i)} onChange={() => toggleWeekday(i)} />
                   {w}
                 </label>
               ))}
@@ -118,11 +129,12 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
       )}
       <div className="grid grid-cols-2 items-end gap-3">
         <label className="block min-w-0">
-          <span className="mb-1 block text-xs font-semibold text-muted">開始の月（必須）</span>
+          <span className="mb-1 block text-xs font-semibold text-muted">{locked ? "開始の月（変更不可）" : "開始の月（必須）"}</span>
           <input
             className="input"
             type="month"
             required
+            disabled={locked}
             value={value.startMonth}
             min={`${year}-01`}
             max={`${year}-12`}

@@ -1,5 +1,6 @@
 "use client";
 import { motion } from "framer-motion";
+import { Message } from "./Message";
 
 const coins = Array.from({ length: 10 }, (_, i) => ({
   left: `${(i * 37) % 100}%`,
@@ -65,7 +66,7 @@ export function Landing({ error }: { error?: string | null }) {
           </p>
         </section>
 
-        {error && <p className="mt-4 text-sm text-red-600">ログインに失敗しました。もう一度お試しください。</p>}
+        {error && <Message text="ログインに失敗しました。もう一度お試しください。" tone="error" className="mt-4" />}
 
         <motion.a
           href="/api/auth/login"
