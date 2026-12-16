@@ -165,6 +165,27 @@ export async function fileName(auth: OAuth2Client, fileId: string) {
 
 export { SPREADSHEET_NAME_RE };
 
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+export { XLSX_MIME };
+
+/** スプレッドシートを xlsx にして取り出す（Google の書き出しは 10MB まで） */
+export async function exportXlsx(auth: OAuth2Client, fileId: string): Promise<Buffer> {
+  const res = await driveApi(auth).files.export({ fileId, mimeType: XLSX_MIME }, { responseType: "arraybuffer" });
+  return Buffer.from(res.data as ArrayBuffer);
+}
+
+/**
+ * スプレッドシートを複製して、元のファイルと同じフォルダに置く。
+ * 自分のファイルなら元の親フォルダ。共有されたファイル（親フォルダに書き込めない）は、自分の HouseholdFinances フォルダに置く。
+ */
+export async function copyToSameFolder(auth: OAuth2Client, fileId: string, name: string, myFolderId: string) {
+  const drive = driveApi(auth);
+  const src = await drive.files.get({ fileId, fields: "parents,ownedByMe" });
+  const parent = src.data.ownedByMe && src.data.parents?.[0] ? src.data.parents[0] : myFolderId;
+  const copy = await drive.files.copy({ fileId, requestBody: { name, parents: [parent] }, fields: "id,name" });
+  return { id: copy.data.id!, name: copy.data.name ?? name, folderId: parent };
+}
+
 export interface FileSharing {
   /** 自分がオーナーか（共有の追加・解除はオーナーだけ） */
   isOwner: boolean;

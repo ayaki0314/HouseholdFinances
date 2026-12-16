@@ -1,3 +1,4 @@
+import { isBackupName } from "./backup";
 import type { EntryWithValues, MonthSummary } from "./types";
 
 export function summarizeMonth(month: number, rows: EntryWithValues[]): MonthSummary {
@@ -52,6 +53,8 @@ export function spreadsheetName(year: number, userName: string) {
 }
 
 export function yearOfName(name: string): number | null {
+  // バックアップの複製（…_buckup）は、家計簿として開かない
+  if (isBackupName(name)) return null;
   const m = SPREADSHEET_NAME_RE.exec(name);
   return m ? Number(m[1]) : null;
 }

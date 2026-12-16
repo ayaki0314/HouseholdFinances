@@ -7,13 +7,14 @@ export interface Ymd {
   day: number;
 }
 
-export function nowJst(now: Date = new Date()): Ymd & { hour: number; weekday: number } {
+export function nowJst(now: Date = new Date()): Ymd & { hour: number; minute: number; weekday: number } {
   const d = new Date(now.getTime() + JST_OFFSET_MS);
   return {
     year: d.getUTCFullYear(),
     month: d.getUTCMonth() + 1,
     day: d.getUTCDate(),
     hour: d.getUTCHours(),
+    minute: d.getUTCMinutes(),
     weekday: d.getUTCDay(),
   };
 }

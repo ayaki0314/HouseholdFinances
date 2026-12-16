@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client/api";
 import { Modal } from "./Modal";
 import { AccountTitlesDialog } from "./AccountTitlesDialog";
+import { ExportDialog } from "./ExportDialog";
 
 /** ログイン後に常時表示するフッター：収支入力／収支追加／定期一覧／その他設定（データ共有・LINE連携・勘定科目）／ログアウト */
 export function Footer({
@@ -20,7 +21,7 @@ export function Footer({
   /** 収支入力の画面では、画面を移らずにその場で追加の入力を開く */
   onAdd?: () => void;
 }) {
-  const [dialog, setDialog] = useState<"settings" | "share" | "line" | "titles" | null>(null);
+  const [dialog, setDialog] = useState<"settings" | "share" | "line" | "titles" | "export" | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function logout() {
@@ -51,6 +52,7 @@ export function Footer({
           <SettingsItem icon="🤝" label="データ共有" onClick={() => setDialog("share")} />
           <SettingsItem icon="💬" label={lineLinked ? "LINE連携（連携済）" : "LINE連携"} onClick={() => setDialog("line")} />
           <SettingsItem icon="🏷️" label="勘定科目" onClick={() => setDialog("titles")} />
+          <SettingsItem icon="📤" label="データ出力" onClick={() => setDialog("export")} />
         </div>
       </Modal>
       <ShareDialog
@@ -60,6 +62,7 @@ export function Footer({
         spreadsheetName={spreadsheetName}
       />
       <LineDialog open={dialog === "line"} onClose={() => setDialog(null)} linked={lineLinked} />
+      <ExportDialog open={dialog === "export"} onClose={() => setDialog(null)} spreadsheetId={spreadsheetId} spreadsheetName={spreadsheetName} />
       <AccountTitlesDialog open={dialog === "titles"} onClose={() => setDialog(null)} spreadsheetId={spreadsheetId} />
     </>
   );
