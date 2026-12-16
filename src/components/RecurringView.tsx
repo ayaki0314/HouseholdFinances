@@ -201,7 +201,9 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
   /** スプレッドシートから読んだ、日付ごとの金額（スプレッドシートが正） */
   const [amounts, setAmounts] = useState<Record<string, string> | null>(null);
   /** 週毎：選択した曜日ごとの金額（その曜日の行の金額が全部同じなら、その金額を出す） */
-  const weekdays = item.schedule.type === "weekly" ? weekdaysOf(item.schedule) : null;
+  /** 停止中：停止した日以降の枠だけを、日付ごとの欄（月毎・週毎とも）で出す。停止前の過去の行は出さない（変えられない） */
+  const stopped = item.stoppedAt;
+  const weekdays = item.schedule.type === "weekly" && !stopped ? weekdaysOf(item.schedule) : null;
   const [weekdayAmounts, setWeekdayAmounts] = useState<Record<number, string>>({});
   /** 週毎：読み込んだときの、曜日ごとのいちばん多い金額（これと違う金額の行は、個別に変えた行として残す） */
   const [commonByWeekday, setCommonByWeekday] = useState<Record<number, string>>({});
@@ -257,7 +259,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
       setWeekdayAmounts(Object.fromEntries(weekdays.map((w) => [w, v])));
       setTouched(new Set(weekdays));
     } else {
-      setAmounts((prev) => ({ ...(prev ?? {}), ...Object.fromEntries((dates ?? []).filter((d) => !deleted.has(d)).map((d) => [d, v])) }));
+      setAmounts((prev) => ({ ...(prev ?? {}), ...Object.fromEntries((shownDates ?? []).filter((d) => !deleted.has(d)).map((d) => [d, v])) }));
     }
   }
 
@@ -268,10 +270,12 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
   } catch {
     dates = null;
   }
+  /** 金額欄に出す日付：停止中は停止した日以降だけ */
+  const shownDates = dates && stopped ? dates.filter((d) => d >= stopped) : dates;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!dates || !amounts) return;
+    if (!dates || !amounts || !shownDates) return;
     setBusy(true);
     setError(null);
     try {
@@ -282,7 +286,9 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
           content,
           accountTitle: item.kind === "expense" ? accountTitle : undefined,
           endMonth,
-          amounts: amountsToSave(dates, amounts),
+          // 停止中は、停止した日以降の枠だけ送る（空欄は金額 0 の枠）。保存すると復帰する
+          amounts: amountsToSave(shownDates, amounts),
+          resume: Boolean(stopped),
         },
       });
       const parts = [`「${content}」を更新しました`];
@@ -302,7 +308,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
     <form onSubmit={save} className="space-y-3 text-sm">
       {item.stoppedAt && (
         <p className="rounded-xl bg-amber-50 p-2 text-xs text-amber-900">
-          停止中です（{item.stoppedAt.slice(5).replace("-", "/")}）。停止した日以降の枠に金額を入れて保存すると、停止を解除して再開します。
+          停止中です（{item.stoppedAt.slice(5).replace("-", "/")}）。下の金額欄は、停止した日以降の枠です。一括セットか日付ごとに金額を入れて保存すると、停止を解除して再開します（空欄は金額 0 の枠になります）。停止前の過去の行は、ここでは変更できません。
         </p>
       )}
       {/* 追加の画面と同じ並び。変えられない項目（収入か支出・月毎か週毎・開始の月など）は表示だけ */}
@@ -313,7 +319,11 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
         <input className="input" required value={content} onChange={(e) => setContent(e.target.value)} />
       </label>
       <ScheduleFields locked value={{ ...fromSchedule(item.schedule), endMonth }} onChange={(v) => setEndMonth(v.endMonth)} year={year} />
-      {dates && <p className={`rounded-xl p-2 text-xs ${dates.length ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{dates.length ? `${dates.length}回分` : `${year}年の中に入る日付がありません。終了の月を確認してください。`}</p>}
+      {shownDates && (
+        <p className={`rounded-xl p-2 text-xs ${shownDates.length ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
+          {shownDates.length ? `${stopped ? "停止した日以降の " : ""}${shownDates.length}回分` : `${stopped ? "停止した日以降の" : `${year}年の中に入る`}日付がありません。終了の月を確認してください。`}
+        </p>
+      )}
       {dates && dates.length > 0 && weekdays && (
         <div className="space-y-1.5">
           <p className="text-xs font-semibold text-muted">
@@ -335,11 +345,15 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
           )}
         </div>
       )}
-      {dates && dates.length > 0 && !weekdays && (
+      {shownDates && shownDates.length > 0 && !weekdays && (
         <div className="space-y-1.5">
-          <p className="text-xs font-semibold text-muted">日付ごとの金額（{dates.length}回分。スプレッドシートの今の金額です。確定した金額を入れて保存します）</p>
+          <p className="text-xs font-semibold text-muted">
+            {stopped
+              ? `停止した日以降の日付ごとの金額（${shownDates.length}回分。空欄は金額 0 の枠が入ります）`
+              : `日付ごとの金額（${shownDates.length}回分。スプレッドシートの今の金額です。確定した金額を入れて保存します）`}
+          </p>
           {amounts && <BulkSet onSet={bulkSet} />}
-          {amounts ? <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} deleted={deleted} /> : <div className="h-24 animate-pulse rounded-xl bg-black/[0.03]" aria-label="読み込み中" />}
+          {amounts ? <SlotAmounts dates={shownDates} amounts={amounts} onChange={setAmounts} deleted={deleted} /> : <div className="h-24 animate-pulse rounded-xl bg-black/[0.03]" aria-label="読み込み中" />}
         </div>
       )}
       <p className="rounded-xl bg-black/[0.03] p-2 text-[11px] text-muted">
@@ -347,7 +361,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
         スプレッドシートを直接直したときは、スプレッドシートの内容が正です。
       </p>
       <Err text={error} />
-      <button className="btn-primary w-full" disabled={busy || !amounts || !dates?.length}>
+      <button className="btn-primary w-full" disabled={busy || !amounts || !shownDates?.length}>
         {busy ? "保存中…" : "保存"}
       </button>
     </form>

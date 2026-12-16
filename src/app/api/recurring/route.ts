@@ -60,7 +60,8 @@ export async function GET(req: NextRequest) {
  * 定期の編集（金額の確定・内容や勘定科目の変更・終了月の変更）。確定したらスプレッドシートを更新する。
  *  - 開始月と、頻度・時期（月初・曜日など）は変えられない。枠を減らしたいときは、終了月を前にする（それより後の枠の行は消える）
  *  - 日付ごとの金額 amounts を、スプレッドシートの行に反映する。行が無い枠（停止で消えた分・終了月を後ろにした分）は、金額があれば行を足す
- *  - 停止中の定期は、停止した日以降の枠に金額を入れて保存すると、停止から復帰する
+ *  - 停止中の定期は、停止した日以降の枠に金額を入れて保存すると、停止から復帰する。
+ *    画面からは resume: true で保存する（停止した日以降の枠は、空欄でも金額 0 の枠として行を入れて復帰。停止前の過去の行は書き換えない）
  */
 export async function PATCH(req: NextRequest) {
   return handleWithValidation(async () => {
@@ -87,6 +88,11 @@ export async function PATCH(req: NextRequest) {
     const newDates = occurrences(schedule, item.year);
     if (!newDates.length) throw new BadRequest(`${item.year}年の中に入れられる日付がありません（終了月を確認してください）`);
     const amounts = parseSlotAmounts(body.amounts, newDates) ?? {};
+    // 停止中の編集で復帰するとき（resume: true）：停止した日以降の枠は、金額が空欄でも、金額 0 の枠として行を入れる
+    const forceResume = Boolean(item.stoppedAt) && body.resume === true;
+    if (forceResume && !newDates.some((d) => d >= item.stoppedAt!)) {
+      throw new BadRequest("停止した日以降の日付がありません（終了月を確認してください）");
+    }
 
     const rows = await slotRowsOf(auth, item, session.email, newDates);
     const renamed = content !== item.content || accountTitle !== item.accountTitle;
@@ -119,9 +125,9 @@ export async function PATCH(req: NextRequest) {
       const filled = amount !== "0";
       const inStoppedRange = Boolean(stoppedAt) && d >= stoppedAt!;
       const isNew = !oldDates.includes(d);
-      if (filled || (isNew && !inStoppedRange)) {
+      if (filled || (isNew && !inStoppedRange) || (forceResume && inStoppedRange)) {
         adds.push(recurringEntry(item.kind, d, content, accountTitle, amount));
-        if (filled && inStoppedRange) resume = true;
+        if ((filled || forceResume) && inStoppedRange) resume = true;
       }
     }
     if (adds.length) {
@@ -129,6 +135,7 @@ export async function PATCH(req: NextRequest) {
       added = adds.length;
     }
     // 停止中でも、行が残っている枠に金額を入れたときは復帰する
+    if (forceResume) resume = true;
     if (stoppedAt && !resume) resume = newDates.some((d) => d >= stoppedAt && rows.has(d) && (amounts[d] ?? "0") !== "0");
 
     if (item.kind === "expense") await addSheetTitles(item.spreadsheetId, rules.toRegister(accountTitle));
