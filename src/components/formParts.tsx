@@ -1,9 +1,12 @@
 "use client";
 
+import { Message } from "./Message";
+
 const formulaHint = (v: string) => (/[+\-*/×]/.test(v.replace(/^-/, "")) ? "式として保存します" : "");
 
+/** 入力欄の下に出すエラー。× で消せる */
 export function Err({ text }: { text: string | null }) {
-  return text ? <p className="text-red-600">{text}</p> : null;
+  return <Message text={text} tone="error" />;
 }
 
 export function AmountInput({

@@ -4,7 +4,8 @@ import { api } from "@/lib/client/api";
 import type { EntryWithValues } from "@/lib/client/types";
 import Link from "next/link";
 import { AmountInput, DateInput, Err, Seg, TitleSelect } from "./formParts";
-import { SlotAmounts } from "./SlotAmounts";
+import { BulkSet, SlotAmounts, WeekdayAmounts } from "./SlotAmounts";
+import { weekdayOfDate } from "@/lib/recurring";
 import { TEXT_EXAMPLE, TEXT_RULES } from "@/lib/textGuide";
 import { Modal } from "./Modal";
 import { ScheduleFields, defaultScheduleForm, previewDates, previewText, toSchedule } from "./ScheduleFields";
@@ -158,11 +159,21 @@ export function RecurringForm({
   const [schedule, setSchedule] = useState(() => defaultScheduleForm(`${year}-01`, year));
   const [accountTitle, setAccountTitle] = useState(titles[0] ?? "");
   const [content, setContent] = useState("");
-  /** 日付ごとの金額（空欄は、金額を入れていない枠） */
+  /** 月毎：日付ごとの金額（空欄は、金額を入れていない枠） */
   const [amounts, setAmounts] = useState<Record<string, string>>({});
+  /** 週毎：選択した曜日ごとの金額（空欄は、金額を入れていない枠） */
+  const [weekdayAmounts, setWeekdayAmounts] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dates = previewDates(schedule, year);
+  const weekly = schedule.cycle === "weekly";
+  /** その日付に入れる金額（週毎は、その日付の曜日の金額） */
+  const amountOf = (d: string) => ((weekly ? weekdayAmounts[weekdayOfDate(d)] : amounts[d]) ?? "").trim();
+  /** 一括セット：下の金額欄（月毎は日付ごと、週毎は曜日ごと）に全部同じ金額を入れる */
+  const bulkSet = (v: string) =>
+    weekly
+      ? setWeekdayAmounts(Object.fromEntries(schedule.weekdays.map((w) => [w, v])))
+      : setAmounts(Object.fromEntries((dates ?? []).map((d) => [d, v])));
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -177,7 +188,7 @@ export function RecurringForm({
             kind,
             content,
             accountTitle: kind === "expense" ? accountTitle : undefined,
-            amounts: Object.fromEntries((dates ?? []).map((d) => [d, (amounts[d] ?? "").trim()])),
+            amounts: Object.fromEntries((dates ?? []).map((d) => [d, amountOf(d)])),
             schedule: toSchedule(schedule),
           },
         },
@@ -202,14 +213,28 @@ export function RecurringForm({
       <ScheduleFields value={schedule} onChange={setSchedule} year={year} />
       <p className={`rounded-xl p-2 text-xs ${dates && dates.length ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{previewText(dates, year)}</p>
       {dates && dates.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-xs font-semibold text-muted">日付ごとの金額（月ごとに違うときは、ここで入れます。空欄なら枠だけ取って、あとで編集で入れられます）</p>
-          <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} />
+        <div className="space-y-1.5">
+          {weekly ? (
+            <p className="text-xs font-semibold text-muted">選択した曜日ごとの金額（空欄なら枠だけ取って、あとで編集で入れられます）</p>
+          ) : (
+            <p className="text-xs font-semibold text-muted">日付ごとの金額（月ごとに違うときは、ここで入れます。空欄なら枠だけ取って、あとで編集で入れられます）</p>
+          )}
+          <BulkSet onSet={bulkSet} />
+          {weekly ? (
+            <WeekdayAmounts weekdays={schedule.weekdays} amounts={weekdayAmounts} onChange={setWeekdayAmounts} />
+          ) : (
+            <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} />
+          )}
         </div>
       )}
       <p className="text-[11px] text-muted">
-        {kind === "income" ? "「収入（定期）」" : "「支出（定期）」"}の列に、{year}年の範囲で終了の月まで、上の日付ぶんの行を最初に全部入れます。 Firestore には内容と時期だけを保存し、金額は保存しません。通知にも金額は出ません。
-        登録した定期の確認・編集・停止・削除は <Link href="/recurring" className="underline">定期一覧</Link> から。
+        {kind === "income" ? "「収入（定期）」" : "「支出（定期）」"}はスプレッドシートの年の範囲で設定できます。
+        <br />
+        上記で入力した金額を最初に全部入れます。
+        <br />
+        データベースには内容と時期だけを保存し、金額は保存せず、通知にも金額は出ません。
+        <br />
+        登録した定期の確認・編集・停止・削除は <Link href="/recurring" className="underline">定期一覧</Link> から行えます。
       </p>
       <Err text={error} />
       <button className="btn-primary w-full" disabled={busy || !dates?.length}>

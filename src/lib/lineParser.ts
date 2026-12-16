@@ -160,7 +160,7 @@ export function parseLineText(text: string, opts: ParseOptions): ParseResult {
             errors.push({ line: rawLine, reason: "「○週間」のときの定期は、曜日（月・火・水・木・金・土・日）で書いてください" });
             continue;
           }
-          schedule = parseSchedule({ type: "weekly", everyWeeks: freq.n, weekday, startMonth, endMonth });
+          schedule = parseSchedule({ type: "weekly", everyWeeks: freq.n, weekdays: [weekday], startMonth, endMonth });
         }
         recurrings.push({ kind, content, accountTitle: title, amount, schedule });
       } catch (e) {

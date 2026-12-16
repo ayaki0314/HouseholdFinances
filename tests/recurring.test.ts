@@ -34,6 +34,22 @@ describe("定期の日付", () => {
     expect(() => parseSchedule({ type: "weekly", everyWeeks: 1, weekday: 1, startMonth: "2026-03", endMonth: "2026-02" })).toThrow();
   });
 
+  it("週毎は曜日を複数選べる（曜日ごとに○週間毎、日付は古い順）", () => {
+    const s = parseSchedule({ type: "weekly", everyWeeks: 2, weekdays: [4, 1], startMonth: "2026-01", endMonth: "2026-01" });
+    expect(s).toMatchObject({ weekdays: [1, 4] });
+    // 最初の月曜 1/5・木曜 1/1 から 2週間毎
+    expect(occurrences(s, 2026)).toEqual(["2026-01-01", "2026-01-05", "2026-01-15", "2026-01-19", "2026-01-29"]);
+    expect(scheduleLabel(s)).toBe("2週間毎 月・木曜日（2026年1月まで）");
+  });
+
+  it("週毎の曜日が無いとエラー。古い形（weekday 1 つ）も読める", () => {
+    expect(() => parseSchedule({ type: "weekly", everyWeeks: 1, weekdays: [], startMonth: "2026-01", endMonth: "2026-02" })).toThrow();
+    expect(() => parseSchedule({ type: "weekly", everyWeeks: 1, weekdays: [7], startMonth: "2026-01", endMonth: "2026-02" })).toThrow();
+    const legacy = { type: "weekly", everyWeeks: 1, weekday: 3, startMonth: "2026-01", endMonth: "2026-01" } as unknown as Parameters<typeof occurrences>[0];
+    expect(occurrences(legacy, 2026)).toEqual(["2026-01-07", "2026-01-14", "2026-01-21", "2026-01-28"]);
+    expect(scheduleLabel(legacy)).toBe("1週間毎 水曜日（2026年1月まで）");
+  });
+
   it("説明文に金額は出ない", () => {
     const s = parseSchedule({ type: "weekly", everyWeeks: 2, weekday: 5, startMonth: "2026-01", endMonth: "2026-06" });
     expect(scheduleLabel(s)).toBe("2週間毎 金曜日（2026年6月まで）");

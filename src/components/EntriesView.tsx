@@ -8,6 +8,7 @@ import { useAccountTitles } from "./AccountTitlesDialog";
 import { EntryForm } from "./EntryForm";
 import { Footer } from "./Footer";
 import { HomeIcon } from "./HomeIcon";
+import { Message } from "./Message";
 
 /** 収支入力画面：① 月毎の一覧 → ② 月を選ぶと日別の詳細。行を選ぶと編集・削除、＋で追加 */
 export function EntriesView() {
@@ -117,8 +118,8 @@ export function EntriesView() {
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
-        {notice && <p className="mb-3 rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
-        {error && <p className="mb-3 rounded-2xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        <Message text={notice} onClose={() => setNotice(null)} className="mb-3" />
+        <Message text={error} tone="error" onClose={() => setError(null)} className="mb-3" />
         {!data || (month && !rows) ? (
           <div className="card h-96 animate-pulse" aria-label="読み込み中" />
         ) : (
@@ -159,7 +160,13 @@ export function EntriesView() {
           titles={titles}
         />
       )}
-      <Footer year={year} spreadsheetId={params?.id} spreadsheetName={data?.name} lineLinked={me?.lineLinked} onAdd={openAdd} />
+      <Footer year={year} spreadsheetId={params?.id} spreadsheetName={data?.name} lineLinked={me?.lineLinked} onAdd={openAdd}
+        onEntries={() => {
+          setFormOpen(false);
+          selectMonth(null);
+          window.scrollTo({ top: 0 });
+        }}
+      />
     </div>
   );
 }

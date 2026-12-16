@@ -226,6 +226,26 @@ export async function listRecurring(email: string, onlyActive = true): Promise<R
     .sort((a, b) => a.no - b.no);
 }
 
+/**
+ * 共有相手の定期：自分が開けるスプレッドシート（spreadsheetIds）に設定されている、自分以外の人の定期。
+ * 見るだけ（編集・停止・削除は、登録した本人だけ）。金額は保存していないので、内容と時期だけ。
+ */
+export async function listSharedRecurring(email: string, spreadsheetIds: string[]): Promise<(RecurringItem & { ownerName: string })[]> {
+  const me = emailKey(email);
+  const ids = [...new Set(spreadsheetIds)];
+  const found: RecurringItem[] = [];
+  for (let i = 0; i < ids.length; i += 30) {
+    const q = await db().collection(COL.recurringExpenses).where("spreadsheetId", "in", ids.slice(i, i + 30)).get();
+    found.push(...q.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RecurringItem, "id">) })));
+  }
+  const others = found.filter((r) => r.schedule && r.kind && r.email !== me);
+  const names = new Map<string, string>();
+  for (const e of new Set(others.map((r) => r.email))) names.set(e, (await getUser(e))?.name || e);
+  return others
+    .map((r) => ({ ...r, ownerName: names.get(r.email) ?? r.email }))
+    .sort((a, b) => a.email.localeCompare(b.email) || a.no - b.no);
+}
+
 /** 全ユーザーの有効な定期（通知用）。kind が無い古いデータは対象外 */
 export async function listAllActiveRecurring(): Promise<RecurringItem[]> {
   const q = await db().collection(COL.recurringExpenses).where("active", "==", true).get();

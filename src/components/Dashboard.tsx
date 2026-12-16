@@ -6,6 +6,7 @@ import type { HomeState, Me, SheetFile, YearData } from "@/lib/client/types";
 import { MonthlyBars, TitleDonut } from "./Charts";
 import { HomeIcon } from "./HomeIcon";
 import { Footer } from "./Footer";
+import { Message } from "./Message";
 import { Modal } from "./Modal";
 
 export function Dashboard({ me, initialId }: { me: Me; initialId: string | null }) {
@@ -111,20 +112,12 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
         <AnimatePresence>
           {notice && (
-            <motion.div
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              className="flex items-start gap-2 rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-800"
-            >
-              <span className="flex-1">{notice}</span>
-              <button onClick={() => setNotice(null)} aria-label="閉じる">
-                ✕
-              </button>
+            <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+              <Message text={notice} onClose={() => setNotice(null)} />
             </motion.div>
           )}
         </AnimatePresence>
-        {error && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        <Message text={error} tone="error" onClose={() => setError(null)} />
 
         {!data ? (
           <Skeleton />
@@ -274,16 +267,20 @@ export function Dashboard({ me, initialId }: { me: Me; initialId: string | null 
 }
 
 function Stat({ label, value, tone }: { label: string; value: number; tone?: "good" | "bad" }) {
+  const text = yen(value);
+  // 桁が多いとき（-¥10,000,000 など）は、枠の幅に収まるまで文字を小さくする（短い金額は今までどおり 15px／PC は 20px）
+  const fit = `${(100 / (text.length * 0.62)).toFixed(2)}cqw`;
   return (
     <div className="card p-3 sm:p-4">
       <p className="text-xs text-muted">{label}</p>
-      <p
-        className={`mt-1 whitespace-nowrap text-[15px] font-extrabold tabular-nums sm:text-xl ${
-          tone === "good" ? "text-emerald-700" : tone === "bad" ? "text-red-600" : ""
-        }`}
-      >
-        {yen(value)}
-      </p>
+      <div className="@container mt-1 [--stat-max:15px] sm:[--stat-max:20px]">
+        <p
+          className={`whitespace-nowrap font-extrabold tabular-nums leading-tight ${tone === "good" ? "text-emerald-700" : tone === "bad" ? "text-red-600" : ""}`}
+          style={{ fontSize: `min(var(--stat-max), ${fit})` }}
+        >
+          {text}
+        </p>
+      </div>
     </div>
   );
 }

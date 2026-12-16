@@ -3,13 +3,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client/api";
 import type { Me } from "@/lib/client/types";
-import { occurrences, parseSchedule, scheduleLabel, startMonthOf, type RecurringItem } from "@/lib/recurring";
+import { occurrences, parseSchedule, scheduleLabel, slotDates, startMonthOf, weekdayOfDate, weekdaysOf, type RecurringItem } from "@/lib/recurring";
 import { useAccountTitles } from "./AccountTitlesDialog";
 import { BulkForm, RecurringForm } from "./EntryForm";
 import { Footer } from "./Footer";
 import { HomeIcon } from "./HomeIcon";
 import { Err, TitleSelect } from "./formParts";
-import { SlotAmounts, showAmount } from "./SlotAmounts";
+import { SlotAmounts, WeekdayAmounts, showAmount } from "./SlotAmounts";
+import { Message } from "./Message";
 import { Modal } from "./Modal";
 
 /** 定期一覧：登録中の定期の収入・支出（内容と時期だけ。金額は保存していない）を見て、編集・停止・削除する */
@@ -19,6 +20,8 @@ export function RecurringView() {
   const id = sp.get("id") ?? undefined;
   const [me, setMe] = useState<Me | null>(null);
   const [items, setItems] = useState<RecurringItem[] | null>(null);
+  /** 共有相手の定期（共有しているスプレッドシートに設定されている、他の人の定期。見るだけ） */
+  const [shared, setShared] = useState<SharedItem[]>([]);
   const [editing, setEditing] = useState<RecurringItem | null>(null);
   const [deleting, setDeleting] = useState<RecurringItem | null>(null);
   const [stopping, setStopping] = useState<RecurringItem | null>(null);
@@ -32,8 +35,11 @@ export function RecurringView() {
   }, [router]);
 
   const load = useCallback(() => {
-    api<{ items?: RecurringItem[] }>("/api/recurring")
-      .then((r) => setItems(r.items ?? []))
+    api<{ items?: RecurringItem[]; shared?: SharedItem[] }>("/api/recurring")
+      .then((r) => {
+        setItems(r.items ?? []);
+        setShared(r.shared ?? []);
+      })
       .catch((e) => (e instanceof ApiError && e.status === 401 ? router.replace("/") : setError(e.message)));
   }, [router]);
   useEffect(load, [load]);
@@ -60,13 +66,13 @@ export function RecurringView() {
           </button>
         </div>
         {!id && <p className="text-xs text-muted">追加するには、HOME のスプレッドシートを選んでから、フッターの「定期一覧」を開いてください。</p>}
-        {notice && <p className="rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
-        {error && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        <Message text={notice} onClose={() => setNotice(null)} />
+        <Message text={error} tone="error" onClose={() => setError(null)} />
         {!items ? (
           <div className="card h-40 animate-pulse" aria-label="読み込み中" />
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && shared.length === 0 ? (
           <p className="card p-10 text-center text-sm text-muted">登録中の定期はありません。</p>
-        ) : (
+        ) : items.length === 0 ? null : (
           <ul className="space-y-2">
             {items.map((r) => (
               <li key={r.id} className={`card flex items-center gap-3 p-4 ${r.stoppedAt ? "bg-black/[0.04] text-muted opacity-70" : ""}`}>
@@ -98,6 +104,31 @@ export function RecurringView() {
               </li>
             ))}
           </ul>
+        )}
+        {items && shared.length > 0 && (
+          <section className="space-y-2 pt-2">
+            <h2 className="px-1 text-sm font-bold">共有相手の定期</h2>
+            <p className="px-1 text-xs text-muted">共有しているスプレッドシートに、共有相手が設定した定期です（見るだけ。編集・停止・削除は登録した本人が行います）。</p>
+            <ul className="space-y-2">
+              {shared.map((r) => (
+                <li key={r.id} className={`card p-4 ${r.stoppedAt ? "bg-black/[0.04] text-muted opacity-70" : ""}`}>
+                  <span className="flex items-center gap-2">
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${r.kind === "income" ? "bg-blue-50 text-blue-700" : "bg-orange-50 text-orange-700"}`}>
+                      {r.kind === "income" ? "収入" : "支出"}
+                    </span>
+                    <span className="truncate font-bold">{r.content}</span>
+                    {r.stoppedAt && <span className="rounded-full bg-black/10 px-2 py-0.5 text-[10px] font-semibold">停止済み（{r.stoppedAt.slice(5).replace("-", "/")}）</span>}
+                  </span>
+                  <span className="mt-1 block text-xs text-muted">
+                    {r.kind === "expense" ? `${r.accountTitle}　` : ""}
+                    {scheduleLabel(r.schedule)}
+                    {r.year ? `　${r.year}年の家計簿` : ""}
+                  </span>
+                  <span className="mt-1 block text-[11px] text-muted">登録：{r.ownerName}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
       </main>
 
@@ -144,6 +175,8 @@ export function RecurringView() {
   );
 }
 
+type SharedItem = RecurringItem & { ownerName: string };
+
 function EditDialog({ item, onClose, onSaved }: { item: RecurringItem | null; onClose: () => void; onSaved: (msg: string) => void }) {
   return (
     <Modal open={Boolean(item)} onClose={onClose} title="定期を編集">
@@ -166,14 +199,40 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
   const [endMonth, setEndMonth] = useState(item.schedule.endMonth);
   /** スプレッドシートから読んだ、日付ごとの金額（スプレッドシートが正） */
   const [amounts, setAmounts] = useState<Record<string, string> | null>(null);
+  /** 週毎：選択した曜日ごとの金額（その曜日の行の金額が全部同じなら、その金額を出す） */
+  const weekdays = item.schedule.type === "weekly" ? weekdaysOf(item.schedule) : null;
+  const [weekdayAmounts, setWeekdayAmounts] = useState<Record<number, string>>({});
+  /** 週毎：金額欄を触った曜日（触っていない曜日は、スプレッドシートの今の金額のまま） */
+  const [touched, setTouched] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api<{ slots: SlotRead[] }>(`/api/recurring?id=${encodeURIComponent(item.id)}`)
-      .then((r) => setAmounts(Object.fromEntries(r.slots.map((s) => [s.date, showAmount(s.amount)]))))
+      .then((r) => {
+        setAmounts(Object.fromEntries(r.slots.map((s) => [s.date, showAmount(s.amount)])));
+        const byWeekday: Record<number, string> = {};
+        for (const w of new Set(r.slots.map((s) => weekdayOfDate(s.date)))) {
+          const vals = [...new Set(r.slots.filter((s) => s.hasRow && weekdayOfDate(s.date) === w).map((s) => showAmount(s.amount)))];
+          if (vals.length === 1) byWeekday[w] = vals[0];
+        }
+        setWeekdayAmounts(byWeekday);
+      })
       .catch((e) => setError((e as Error).message));
   }, [item.id]);
+
+  /** 保存する日付ごとの金額。週毎は、触った曜日の日付全部と、終了月を後ろにして増えた日付だけ送る */
+  function amountsToSave(ds: string[], current: Record<string, string>): Record<string, string> {
+    if (!weekdays) return Object.fromEntries(ds.map((d) => [d, (current[d] ?? "").trim()]));
+    const old = new Set(slotDates(item));
+    const out: Record<string, string> = {};
+    for (const d of ds) {
+      const w = weekdayOfDate(d);
+      const v = (weekdayAmounts[w] ?? "").trim();
+      if (touched.has(w) || (!old.has(d) && v)) out[d] = v;
+    }
+    return out;
+  }
 
   // 終了月を変えると、枠（日付）が増減する
   let dates: string[] | null = null;
@@ -197,7 +256,7 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
           content,
           accountTitle: item.kind === "expense" ? accountTitle : undefined,
           endMonth,
-          amounts: Object.fromEntries(dates.map((d) => [d, (amounts[d] ?? "").trim()])),
+          amounts: amountsToSave(dates, amounts),
         },
       });
       const parts = [`「${content}」を更新しました`];
@@ -226,17 +285,37 @@ function EditBody({ item, onClose, onSaved }: { item: RecurringItem; onClose: ()
         <span className="mb-1 block text-xs font-semibold text-muted">内容</span>
         <input className="input" required value={content} onChange={(e) => setContent(e.target.value)} />
       </label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block">
+      <div className="grid grid-cols-2 items-end gap-3">
+        <label className="block min-w-0">
           <span className="mb-1 block text-xs font-semibold text-muted">開始の月（変更できません）</span>
           <input className="input" type="month" value={startMonth} disabled readOnly />
         </label>
-        <label className="block">
+        <label className="block min-w-0">
           <span className="mb-1 block text-xs font-semibold text-muted">終了の月</span>
           <input className="input" type="month" required value={endMonth} min={startMonth} max={`${year}-12`} onChange={(e) => setEndMonth(e.target.value)} />
         </label>
       </div>
-      {dates && dates.length > 0 && (
+      {dates && dates.length > 0 && weekdays && (
+        <div className="space-y-1">
+          <p className="text-xs font-semibold text-muted">
+            選択した曜日ごとの金額（{dates.length}回分。入れて保存すると、その曜日の全部の日付に入ります。触っていない曜日は、スプレッドシートの今の金額のままです）
+          </p>
+          {amounts ? (
+            <WeekdayAmounts
+              weekdays={weekdays}
+              amounts={weekdayAmounts}
+              placeholder="日付ごとに違う金額／空欄"
+              onChange={(next) => {
+                setTouched(new Set([...touched, ...weekdays.filter((w) => (next[w] ?? "") !== (weekdayAmounts[w] ?? ""))]));
+                setWeekdayAmounts(next);
+              }}
+            />
+          ) : (
+            <div className="h-24 animate-pulse rounded-xl bg-black/[0.03]" aria-label="読み込み中" />
+          )}
+        </div>
+      )}
+      {dates && dates.length > 0 && !weekdays && (
         <div className="space-y-1">
           <p className="text-xs font-semibold text-muted">日付ごとの金額（{dates.length}回分。スプレッドシートの今の金額です。確定した金額を入れて保存します）</p>
           {amounts ? <SlotAmounts dates={dates} amounts={amounts} onChange={setAmounts} /> : <div className="h-24 animate-pulse rounded-xl bg-black/[0.03]" aria-label="読み込み中" />}
@@ -281,8 +360,9 @@ function DeleteDialog({ item, onClose, onDeleted }: { item: RecurringItem | null
             「<b>{item.content}</b>」を削除します。
           </p>
           <p className="rounded-xl bg-red-50 p-3 text-xs text-red-800">
-            ⚠ 入れ済みの行は、<b>過去の分も含めて全件</b>スプレッドシートから消えます。定期一覧と Firestore からも消え、月末前日のお知らせも出なくなります。元には戻せません。
-            今日以降の行だけを消したいときは、削除ではなく「停止」を使ってください。
+            ⚠ 削除後、入力済みの行は<b>過去の分も含めて全件</b>スプレッドシートから消えます。定期一覧とデータベースから消え、月末前日のお知らせも出なくなります。
+            <br />
+            この操作は元には戻せないので、本日以降のデータを消したいときは「削除」ではなく「停止」をご利用ください。
           </p>
           <Err text={error} />
           <div className="flex gap-2">
@@ -323,8 +403,9 @@ function StopDialog({ item, onClose, onDone }: { item: RecurringItem | null; onC
       {item && (
         <div className="space-y-3 text-sm">
           <p>
-            「<b>{item.content}</b>」を停止します。今日以降の入力済みの行が、スプレッドシートから消えます（過去の分は残ります）。一覧には灰色で残り、月末前日のお知らせは止まります。
-            枠は残るので、あとで「編集」から金額を入れ直して保存すると、再開できます。
+            「<b>{item.content}</b>」を停止します。本日以降の入力済みの行はスプレッドシートから消えます。（過去の分は残ります）
+            <br />
+            定期一覧には灰色で残り、月末前日のお知らせは止まります。「編集」ボタンから金額を入れ直して保存すると定期とお知らせが復帰します。
           </p>
           <Err text={error} />
           <div className="flex gap-2">

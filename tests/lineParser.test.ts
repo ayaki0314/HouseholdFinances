@@ -129,8 +129,8 @@ describe("テキスト入力・LINE の定期", () => {
     expect(recurrings[0].schedule).toEqual({ type: "monthly", everyMonths: 1, timings: ["end"], startMonth: "2026-01", endMonth: "2026-12" });
     expect(recurrings[1].schedule).toMatchObject({ timings: ["start"], startMonth: "2026-01" });
     expect(recurrings[2].schedule).toMatchObject({ everyMonths: 2, timings: ["start", "mid"], endMonth: "2026-06" });
-    expect(recurrings[3].schedule).toEqual({ type: "weekly", everyWeeks: 2, weekday: 1, startMonth: "2026-02", endMonth: "2026-04" });
-    expect(recurrings[4].schedule).toMatchObject({ type: "weekly", everyWeeks: 1, weekday: 5 });
+    expect(recurrings[3].schedule).toEqual({ type: "weekly", everyWeeks: 2, weekdays: [1], startMonth: "2026-02", endMonth: "2026-04" });
+    expect(recurrings[4].schedule).toMatchObject({ type: "weekly", everyWeeks: 1, weekdays: [5] });
   });
 
   it("終了月が開始月より前・読めない行はエラー", () => {

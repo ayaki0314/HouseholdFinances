@@ -12,7 +12,8 @@ import {
   appendEntries,
   type RecurringRowRef,
 } from "@/lib/server/sheets";
-import { addSheetTitles, deleteRecurring, getRecurring, listRecurring, stopRecurring, resumeRecurring, updateRecurring } from "@/lib/server/store";
+import { listYearFiles } from "@/lib/server/drive";
+import { addSheetTitles, deleteRecurring, getRecurring, getUser, listRecurring, listSharedRecurring, stopRecurring, resumeRecurring, updateRecurring } from "@/lib/server/store";
 import { parseSlotAmounts, recurringEntry } from "@/lib/server/validate";
 import type { OAuth2Client } from "google-auth-library";
 
@@ -34,13 +35,20 @@ function isNotFound(e: unknown) {
 
 /**
  * 定期の一覧（Firestore の内容と時期だけ）。
+ * shared は共有相手の定期：自分の HouseholdFinances フォルダにあるスプレッドシートに設定されている、他の人の定期（見るだけ）。
  * ?id= を付けると、その定期の編集用に、枠の日付ごとの金額をスプレッドシートから読んで返す（スプレッドシートが正）。
  */
 export async function GET(req: NextRequest) {
   return handleWithValidation(async () => {
     const { session, auth } = await requireGoogle();
     const id = req.nextUrl.searchParams.get("id");
-    if (!id) return json({ items: await listRecurring(session.email, false) });
+    if (!id) {
+      const items = await listRecurring(session.email, false);
+      const user = await getUser(session.email);
+      const files = user?.folderId ? await listYearFiles(auth, user.folderId).catch(() => []) : [];
+      const shared = files.length ? await listSharedRecurring(session.email, files.map((f) => f.id)) : [];
+      return json({ items, shared });
+    }
     const item = await getRecurring(session.email, id);
     const rows = await slotRowsOf(auth, item, session.email);
     const slots = slotDates(item).map((date) => ({ date, amount: rows.get(date)?.amount ?? "", hasRow: rows.has(date) }));

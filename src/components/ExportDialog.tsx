@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api } from "@/lib/client/api";
-import { Err } from "./formParts";
+import { Message } from "./Message";
 import { Modal } from "./Modal";
 
 /** データ出力：今のスプレッドシートを、①端末にダウンロード ②メールで送る ③Google ドライブに複製 */
@@ -16,7 +16,7 @@ export function ExportDialog({ open, onClose, spreadsheetId, spreadsheetName }: 
 
 type Busy = "download" | "mail" | "drive" | null;
 
-/** xlsx を取りに行く。名前は、サーバーが決めた「…_yyyy/mm/dd.hh:mm_buckup」 */
+/** xlsx を取りに行く。名前は、サーバーが決めた「〇〇年家計簿_△△_yyyymmdd_buckup」 */
 async function fetchXlsx(id: string) {
   const res = await fetch(`/api/export?id=${encodeURIComponent(id)}`, { cache: "no-store" });
   if (!res.ok) {
@@ -91,7 +91,7 @@ function ExportBody({ spreadsheetId, spreadsheetName }: { spreadsheetId?: string
   return (
     <div className="space-y-3 text-sm">
       <p className="text-xs text-muted">
-        「{spreadsheetName ?? "家計簿"}」の名前の終わりに、日付と時刻（日本時間）と「_buckup」を付けた複製を作ります。
+        「{spreadsheetName ?? "家計簿"}」の複製を「〇〇年家計簿_△△_20261201_buckup」という名前で作ります。
       </p>
       <div className="space-y-2">
         <button className="btn-ghost w-full !justify-start px-4 py-3 text-left" disabled={off} onClick={download}>
@@ -106,11 +106,10 @@ function ExportBody({ spreadsheetId, spreadsheetName }: { spreadsheetId?: string
       </div>
       {!spreadsheetId && <p className="text-xs text-muted">HOME でスプレッドシートを選んでから開いてください。</p>}
       <p className="text-[11px] text-muted">
-        ①②は Excel 形式（.xlsx）のファイルです。端末に保存するときは、「/」と「:」が使えないため「-」に変わります。②は、対応している端末では共有の画面でメールアプリを選び、
+        ①②は Excel 形式（.xlsx）のファイルです。②は、対応している端末では共有の画面でメールアプリを選び、
         対応していない端末では、ファイルを保存してメールアプリを開くので、保存したファイルを添付してください。
       </p>
-      {msg?.ok && <p className="text-emerald-700">{msg.text}</p>}
-      {msg && !msg.ok && <Err text={msg.text} />}
+      {msg && <Message text={msg.text} tone={msg.ok ? "ok" : "error"} onClose={() => setMsg(null)} />}
     </div>
   );
 }

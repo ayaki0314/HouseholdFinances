@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client/api";
+import { Message } from "./Message";
 import { Modal } from "./Modal";
 import { AccountTitlesDialog } from "./AccountTitlesDialog";
 import { ExportDialog } from "./ExportDialog";
@@ -13,6 +14,7 @@ export function Footer({
   spreadsheetName,
   lineLinked,
   onAdd,
+  onEntries,
 }: {
   year?: number;
   spreadsheetId?: string;
@@ -20,6 +22,8 @@ export function Footer({
   lineLinked?: boolean;
   /** 収支入力の画面では、画面を移らずにその場で追加の入力を開く */
   onAdd?: () => void;
+  /** 収支入力の画面では、開いている月を閉じて月一覧に戻す */
+  onEntries?: () => void;
 }) {
   const [dialog, setDialog] = useState<"settings" | "share" | "line" | "titles" | "export" | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -40,7 +44,8 @@ export function Footer({
     <>
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         <div className="mx-auto grid max-w-3xl grid-cols-5 text-[10px] font-semibold text-muted">
-          <FooterItem href={entriesHref} icon="✏️" label="収支入力" />
+          {/* 収支入力：どの画面から押しても月一覧を出す */}
+          {onEntries ? <FooterItem onClick={onEntries} icon="✏️" label="収支入力" /> : <FooterItem href={entriesHref} icon="✏️" label="収支入力" />}
           {onAdd ? <FooterItem onClick={onAdd} icon="➕" label="収支追加" /> : <FooterItem href={addHref} icon="➕" label="収支追加" />}
           <FooterItem href={recurringHref} icon="🔁" label="定期一覧" />
           <FooterItem onClick={() => setDialog("settings")} icon="⚙️" label="その他設定" />
@@ -269,7 +274,7 @@ function ShareBody({ spreadsheetId, spreadsheetName }: { spreadsheetId?: string;
           </button>
         </form>
       )}
-      {msg && <p className={`mt-3 text-sm ${msg.ok ? "text-emerald-700" : "text-red-600"}`}>{msg.text}</p>}
+      {msg && <Message text={msg.text} tone={msg.ok ? "ok" : "error"} onClose={() => setMsg(null)} className="mt-3" />}
     </>
   );
 }

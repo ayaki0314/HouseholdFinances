@@ -24,8 +24,8 @@ export type Schedule =
       type: "weekly";
       /** 何週間毎か（1〜4） */
       everyWeeks: number;
-      /** 曜日（0=日〜6=土） */
-      weekday: number;
+      /** 曜日（0=日〜6=土）。複数選べる（小さい順）。古いデータは weekday（1 つ）で保存されている */
+      weekdays: number[];
       startMonth: string;
       endMonth: string;
     };
@@ -49,6 +49,12 @@ export interface RecurringItem {
 }
 
 export const MAX_OCCURRENCES = 400;
+
+/** 日付 YYYY-MM-DD の曜日（0=日〜6=土） */
+export const weekdayOfDate = (date: string) => {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+};
 export const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 const TIMING_LABEL: Record<Timing, string> = { start: "月初", mid: "月中", end: "月末" };
 const TIMING_ORDER: Timing[] = ["start", "mid", "end"];
@@ -75,10 +81,14 @@ export function parseSchedule(raw: unknown): Schedule {
   }
   if (b.type === "weekly") {
     const everyWeeks = Number(b.everyWeeks);
-    const weekday = Number(b.weekday);
     if (!Number.isInteger(everyWeeks) || everyWeeks < 1 || everyWeeks > 4) throw new Error("何週間毎かは 1〜4 で選んでください");
-    if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw new Error("曜日を選んでください");
-    return { type: "weekly", everyWeeks, weekday, startMonth, endMonth };
+    // 古い形（weekday 1 つ）も読める
+    const given: unknown[] = Array.isArray(b.weekdays) ? b.weekdays : b.weekday !== undefined && b.weekday !== null ? [b.weekday] : [];
+    const nums = given.map(Number);
+    if (nums.some((w) => !Number.isInteger(w) || w < 0 || w > 6)) throw new Error("曜日を選んでください");
+    const weekdays = [...new Set(nums)].sort((a, c) => a - c);
+    if (!weekdays.length) throw new Error("曜日を選んでください");
+    return { type: "weekly", everyWeeks, weekdays, startMonth, endMonth };
   }
   throw new Error("定期の種類（月毎・週毎）を選んでください");
 }
@@ -87,13 +97,19 @@ function monthIndex(ym: string) {
   return Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1;
 }
 
-/** 予定の日付を、指定した年の範囲で全部出す（古い順） */
 /** 保存済みの古い形（startDate）も含めて、開始の月を取り出す */
 export function startMonthOf(s: Schedule): string {
   const legacy = (s as unknown as { startDate?: string }).startDate;
   return s.startMonth ?? legacy?.slice(0, 7) ?? s.endMonth;
 }
 
+/** 週毎の曜日（保存済みの古い形 weekday も読む） */
+export function weekdaysOf(s: Extract<Schedule, { type: "weekly" }>): number[] {
+  const legacy = (s as unknown as { weekday?: number }).weekday;
+  return Array.isArray(s.weekdays) && s.weekdays.length ? s.weekdays : typeof legacy === "number" ? [legacy] : [];
+}
+
+/** 予定の日付を、指定した年の範囲で全部出す（古い順） */
 export function occurrences(s: Schedule, year: number): string[] {
   const out: string[] = [];
   const yearStart = `${year}-01-01`;
@@ -112,17 +128,19 @@ export function occurrences(s: Schedule, year: number): string[] {
     }
   } else {
     const [sy, sm] = startMonthOf(s).split("-").map(Number);
-    const sd = 1;
-    const start = Date.UTC(sy, sm - 1, sd);
+    const start = Date.UTC(sy, sm - 1, 1);
     const startWd = new Date(start).getUTCDay();
-    let t = start + ((s.weekday - startWd + 7) % 7) * 86400000;
     const [ey, em] = s.endMonth.split("-").map(Number);
     const endIso = toIso({ year: ey, month: em, day: lastDayOfMonth(ey, em) });
-    for (let i = 0; i < 2000; i++, t += s.everyWeeks * 7 * 86400000) {
-      const d = new Date(t);
-      const iso = toIso({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() });
-      if (iso > endIso || iso > yearEnd) break;
-      if (iso >= yearStart) out.push(iso);
+    // 曜日ごとに、開始の月の最初のその曜日から、○週間毎
+    for (const wd of weekdaysOf(s)) {
+      let t = start + ((wd - startWd + 7) % 7) * 86400000;
+      for (let i = 0; i < 2000; i++, t += s.everyWeeks * 7 * 86400000) {
+        const d = new Date(t);
+        const iso = toIso({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() });
+        if (iso > endIso || iso > yearEnd) break;
+        if (iso >= yearStart) out.push(iso);
+      }
     }
   }
   return out.sort();
@@ -183,5 +201,5 @@ export function scheduleLabel(s: Schedule): string {
     const every = s.everyMonths === 1 ? "毎月" : `${s.everyMonths}ヶ月毎`;
     return `${every} ${s.timings.map((t) => TIMING_LABEL[t]).join("・")}（${until}）`;
   }
-  return `${s.everyWeeks}週間毎 ${WEEKDAYS[s.weekday]}曜日（${until}）`;
+  return `${s.everyWeeks}週間毎 ${weekdaysOf(s).map((w) => WEEKDAYS[w]).join("・")}曜日（${until}）`;
 }

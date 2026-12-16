@@ -1,5 +1,5 @@
 "use client";
-import { WEEKDAYS, occurrences, parseSchedule, startMonthOf, type Schedule, type Timing } from "@/lib/recurring";
+import { WEEKDAYS, occurrences, parseSchedule, startMonthOf, weekdaysOf, type Schedule, type Timing } from "@/lib/recurring";
 import { Seg } from "./formParts";
 
 export interface ScheduleForm {
@@ -7,7 +7,8 @@ export interface ScheduleForm {
   everyMonths: number;
   timings: Timing[];
   everyWeeks: number;
-  weekday: number;
+  /** 曜日（0=日〜6=土。複数） */
+  weekdays: number[];
   startMonth: string;
   endMonth: string;
 }
@@ -23,7 +24,7 @@ export const defaultScheduleForm = (startMonth: string, year: number): ScheduleF
   everyMonths: 1,
   timings: ["end"],
   everyWeeks: 1,
-  weekday: 1,
+  weekdays: [1],
   startMonth,
   endMonth: `${year}-12`,
 });
@@ -31,13 +32,13 @@ export const defaultScheduleForm = (startMonth: string, year: number): ScheduleF
 export function toSchedule(f: ScheduleForm) {
   return f.cycle === "monthly"
     ? { type: "monthly", everyMonths: f.everyMonths, timings: f.timings, startMonth: f.startMonth, endMonth: f.endMonth }
-    : { type: "weekly", everyWeeks: f.everyWeeks, weekday: f.weekday, startMonth: f.startMonth, endMonth: f.endMonth };
+    : { type: "weekly", everyWeeks: f.everyWeeks, weekdays: f.weekdays, startMonth: f.startMonth, endMonth: f.endMonth };
 }
 
 export function fromSchedule(s: Schedule): ScheduleForm {
   return s.type === "monthly"
-    ? { cycle: "monthly", everyMonths: s.everyMonths, timings: s.timings, everyWeeks: 1, weekday: 1, startMonth: startMonthOf(s), endMonth: s.endMonth }
-    : { cycle: "weekly", everyMonths: 1, timings: ["end"], everyWeeks: s.everyWeeks, weekday: s.weekday, startMonth: startMonthOf(s), endMonth: s.endMonth };
+    ? { cycle: "monthly", everyMonths: s.everyMonths, timings: s.timings, everyWeeks: 1, weekdays: [1], startMonth: startMonthOf(s), endMonth: s.endMonth }
+    : { cycle: "weekly", everyMonths: 1, timings: ["end"], everyWeeks: s.everyWeeks, weekdays: weekdaysOf(s), startMonth: startMonthOf(s), endMonth: s.endMonth };
 }
 
 /** 入る日付の一覧（年の範囲）。入力が足りないときは null */
@@ -61,6 +62,8 @@ export function previewText(dates: string[] | null, year: number) {
 export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm; onChange: (v: ScheduleForm) => void; year: number }) {
   const set = <K extends keyof ScheduleForm>(k: K, v: ScheduleForm[K]) => onChange({ ...value, [k]: v });
   const toggle = (t: Timing) => set("timings", value.timings.includes(t) ? value.timings.filter((x) => x !== t) : [...value.timings, t]);
+  const toggleWeekday = (w: number) =>
+    set("weekdays", (value.weekdays.includes(w) ? value.weekdays.filter((x) => x !== w) : [...value.weekdays, w]).sort((a, b) => a - b));
   return (
     <div className="space-y-3">
       <Seg value={value.cycle} onChange={(v) => set("cycle", v)} options={[["monthly", "月毎"], ["weekly", "週毎"]]} />
@@ -89,7 +92,7 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
           </fieldset>
         </>
       ) : (
-        <div className="grid grid-cols-2 gap-3">
+        <>
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-muted">何週間毎か（1〜4）</span>
             <select className="input" value={value.everyWeeks} onChange={(e) => set("everyWeeks", Number(e.target.value))}>
@@ -100,20 +103,21 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
               ))}
             </select>
           </label>
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-muted">曜日</span>
-            <select className="input" value={value.weekday} onChange={(e) => set("weekday", Number(e.target.value))}>
+          <fieldset>
+            <legend className="mb-1 text-xs font-semibold text-muted">曜日（複数選べます）</legend>
+            <div className="flex flex-wrap gap-x-3 gap-y-2">
               {WEEKDAYS.map((w, i) => (
-                <option key={w} value={i}>
-                  {w}曜日
-                </option>
+                <label key={w} className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={value.weekdays.includes(i)} onChange={() => toggleWeekday(i)} />
+                  {w}
+                </label>
               ))}
-            </select>
-          </label>
-        </div>
+            </div>
+          </fieldset>
+        </>
       )}
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block">
+      <div className="grid grid-cols-2 items-end gap-3">
+        <label className="block min-w-0">
           <span className="mb-1 block text-xs font-semibold text-muted">開始の月（必須）</span>
           <input
             className="input"
@@ -125,7 +129,7 @@ export function ScheduleFields({ value, onChange, year }: { value: ScheduleForm;
             onChange={(e) => onChange({ ...value, startMonth: e.target.value, endMonth: value.endMonth < e.target.value ? e.target.value : value.endMonth })}
           />
         </label>
-        <label className="block">
+        <label className="block min-w-0">
           <span className="mb-1 block text-xs font-semibold text-muted">終了の月（必須）</span>
           <input className="input" type="month" required value={value.endMonth} min={value.startMonth} max={`${year}-12`} onChange={(e) => set("endMonth", e.target.value)} />
         </label>
