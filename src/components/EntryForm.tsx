@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "@/lib/client/api";
 import type { EntryWithValues } from "@/lib/client/types";
 import Link from "next/link";
@@ -309,9 +310,11 @@ export function BulkForm({ spreadsheetId, onSaved, onClose }: Done & { spreadshe
 // ---------- 編集・削除（既存の行） ----------
 function EditBody({ onClose, onSaved, spreadsheetId, year, month, editing, titles }: Props & { editing: EntryWithValues }) {
   const hasIncome = editing.incomeTemp !== "0" || editing.incomeFixed !== "0";
-  // 金額が入っている列だけを出す（どれも空なら支出）
+  /** 登録中の定期で作られた行：金額だけ変えられる（削除もできる） */
+  const recurringKind = editing.recurringKind;
+  // 金額が入っている列だけを出す（どれも空なら支出）。定期の行は、その定期の列だけ
   const cols = AMOUNT_FIELDS.filter(([k]) => editing[k] !== "0").map(([k]) => k);
-  const shown: AmountKey[] = cols.length ? cols : ["expense"];
+  const shown: AmountKey[] = recurringKind ? [recurringKind === "income" ? "incomeFixed" : "expenseFixed"] : cols.length ? cols : ["expense"];
   const incomeOnly = hasIncome && editing.expense === "0" && editing.expenseFixed === "0";
 
   const [date, setDate] = useState(editing.date || `${year}-${pad(month)}-01`);
@@ -325,11 +328,14 @@ function EditBody({ onClose, onSaved, spreadsheetId, year, month, editing, title
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fixed = editing.expenseFixed !== "0" || editing.incomeFixed !== "0";
+  const fixed = Boolean(recurringKind) || editing.expenseFixed !== "0" || editing.incomeFixed !== "0";
+  /** 削除の確認のポップアップ */
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (shown.every((k) => !amounts[k].trim())) {
+    // 定期の行は、空欄なら金額 0 の枠になる
+    if (!recurringKind && shown.every((k) => !amounts[k].trim())) {
       setError("金額を入れてください");
       return;
     }
@@ -356,6 +362,7 @@ function EditBody({ onClose, onSaved, spreadsheetId, year, month, editing, title
   }
 
   async function remove() {
+    setConfirmRemove(false);
     setBusy(true);
     try {
       await api(`/api/sheets/${spreadsheetId}/entries`, { method: "DELETE", body: { month, no: editing.no } });
@@ -370,36 +377,102 @@ function EditBody({ onClose, onSaved, spreadsheetId, year, month, editing, title
 
   return (
     <form onSubmit={save} className="space-y-3 text-sm">
-      <DateInput value={date} onChange={setDate} year={year} />
-      {!incomeOnly && <TitleSelect titles={titles} value={accountTitle} onChange={setAccountTitle} />}
-      <label className="block">
-        <span className="mb-1 block text-xs font-semibold text-muted">内容</span>
-        <input className="input" value={content} onChange={(e) => setContent(e.target.value)} />
-      </label>
+      {recurringKind ? (
+        // 定期の行：日付・勘定科目・内容は変えられない（表示だけ）
+        <dl className="grid grid-cols-[5rem_1fr] gap-x-2 gap-y-1 rounded-xl bg-black/[0.03] p-3 text-xs">
+          <dt className="font-semibold text-muted">日付</dt>
+          <dd>{editing.date ? editing.date.slice(5).replace("-", "/") : "—"}</dd>
+          {recurringKind === "expense" && (
+            <>
+              <dt className="font-semibold text-muted">勘定科目</dt>
+              <dd>{editing.accountTitle}</dd>
+            </>
+          )}
+          <dt className="font-semibold text-muted">内容</dt>
+          <dd>{editing.content}</dd>
+        </dl>
+      ) : (
+        <>
+          <DateInput value={date} onChange={setDate} year={year} />
+          {!incomeOnly && <TitleSelect titles={titles} value={accountTitle} onChange={setAccountTitle} />}
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-muted">内容</span>
+            <input className="input" value={content} onChange={(e) => setContent(e.target.value)} />
+          </label>
+        </>
+      )}
       <div className="grid grid-cols-2 gap-3">
         {shown.map((k) => (
           <AmountInput
             key={k}
             label={AMOUNT_FIELDS.find(([x]) => x === k)![1]}
             value={amounts[k]}
+            required={!recurringKind}
             onChange={(v) => setAmounts({ ...amounts, [k]: v })}
           />
         ))}
       </div>
       {fixed && (
         <p className="rounded-xl bg-indigo-50 p-2 text-[11px] text-indigo-900">
-          定期の行です。登録中の定期の行は、<Link href="/recurring" className="font-semibold underline">定期一覧</Link>から編集・削除してください。
+          定期のデータです。登録中の定期のデータは金額のみ変更できます。編集や削除は<Link href={`/recurring?id=${encodeURIComponent(spreadsheetId)}`} className="font-semibold underline">定期一覧</Link>でもできます。
         </p>
       )}
       <Err text={error} />
       <div className="flex gap-2 pt-1">
-        <button type="button" className="btn-ghost text-red-600" onClick={remove} disabled={busy}>
+        <button type="button" className="btn-ghost text-red-600" onClick={() => setConfirmRemove(true)} disabled={busy}>
           削除
         </button>
         <button className="btn-primary flex-1" disabled={busy}>
           {busy ? "保存中…" : "保存"}
         </button>
       </div>
+      <ConfirmRemove
+        open={confirmRemove}
+        no={editing.no}
+        content={editing.content}
+        recurring={Boolean(recurringKind)}
+        onCancel={() => setConfirmRemove(false)}
+        onConfirm={remove}
+      />
     </form>
+  );
+}
+
+/** 個別のデータを削除する前の確認（押してすぐ消えないように、ワンクッション置く） */
+function ConfirmRemove({
+  open,
+  no,
+  content,
+  recurring,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  no: number;
+  content: string;
+  recurring: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  // 編集の画面の上に重ねて出す（画面全体に出すため body に置く）
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <Modal open={open} onClose={onCancel} title="データを削除">
+      <div className="space-y-3 text-sm">
+        <p>
+          No.{no}「<b>{content || "（内容なし）"}</b>」を削除しますか？スプレッドシートからこの行が消えます。
+        </p>
+        {recurring && <p className="text-xs text-muted">定期のデータは、この 1 行だけが消えます（定期一覧には残ります）。</p>}
+        <div className="flex gap-2">
+          <button type="button" className="btn-ghost flex-1" onClick={onCancel}>
+            やめる
+          </button>
+          <button type="button" className="btn-primary flex-1 !bg-red-600" onClick={onConfirm}>
+            削除する
+          </button>
+        </div>
+      </div>
+    </Modal>,
+    document.body,
   );
 }

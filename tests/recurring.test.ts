@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignSlotRows, occurrences, parseSchedule, rowDates, scheduleLabel, slotDates, type RecurringItem } from "../src/lib/recurring";
+import { assignSlotRows, occurrences, parseSchedule, registeredKindOfRow, rowDates, scheduleLabel, slotDates, type RecurringItem } from "../src/lib/recurring";
 
 describe("定期の日付", () => {
   it("2ヶ月毎・月中と月末なら 1/15, 1/31, 3/15, 3/31 …", () => {
@@ -115,5 +115,33 @@ describe("定期の枠と行の結び付け", () => {
     const refs = [ref("2026-01-31", 2), ref("2026-01-31", 3), ref("2026-02-28", 4)];
     expect(assignSlotRows([a, b], b, refs).get("2026-02-28")?.row).toBe(4);
     expect(assignSlotRows([a, b], a, refs).has("2026-02-28")).toBe(false);
+  });
+});
+
+describe("収支入力の編集：登録中の定期の行か", () => {
+  const items = [
+    { kind: "expense" as const, content: "家賃", accountTitle: "家賃", spreadsheetId: "s1" },
+    { kind: "income" as const, content: "給与", accountTitle: "定期収入", spreadsheetId: "s1" },
+  ];
+  const row = (k: Partial<Record<"incomeTemp" | "incomeFixed" | "expense" | "expenseFixed", string>>, content: string, accountTitle: string) => ({
+    incomeTemp: "0",
+    incomeFixed: "0",
+    expense: "0",
+    expenseFixed: "0",
+    ...k,
+    content,
+    accountTitle,
+  });
+
+  it("定期の列に金額がある行、金額 0 の枠の行は、定期の行", () => {
+    expect(registeredKindOfRow(items, row({ expenseFixed: "98000" }, "家賃", "家賃"), "s1")).toBe("expense");
+    expect(registeredKindOfRow(items, row({ incomeFixed: "=200000" }, "給与", "定期収入"), "s1")).toBe("income");
+    expect(registeredKindOfRow(items, row({}, "家賃", "家賃"), "s1")).toBe("expense");
+  });
+
+  it("普通の支出の列に金額がある行・内容が違う行・別のスプレッドシートは、定期の行ではない", () => {
+    expect(registeredKindOfRow(items, row({ expense: "98000" }, "家賃", "家賃"), "s1")).toBeNull();
+    expect(registeredKindOfRow(items, row({ expenseFixed: "98000" }, "駐車場", "家賃"), "s1")).toBeNull();
+    expect(registeredKindOfRow(items, row({ expenseFixed: "98000" }, "家賃", "家賃"), "s2")).toBeNull();
   });
 });

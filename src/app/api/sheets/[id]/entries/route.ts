@@ -1,13 +1,13 @@
 import type { NextRequest } from "next/server";
 import { parseLineText } from "@/lib/lineParser";
-import { occurrences, parseSchedule } from "@/lib/recurring";
+import { occurrences, parseSchedule, registeredKindOfRow } from "@/lib/recurring";
 import { fileName } from "@/lib/server/drive";
 import { requireGoogle } from "@/lib/server/google";
 import { BadRequest, handleWithValidation, json } from "@/lib/server/http";
 import { addRecurringToSheet } from "@/lib/server/recurringService";
 import { appendEntries, deleteEntry, readMonthFull, rowOf, updateEntry } from "@/lib/server/sheets";
-import { addSheetTitles, findRecurringForRow, getAccountTitles, getSheetTitles } from "@/lib/server/store";
-import { parseEntryBody, parseRecurringBody, parseSimpleEntry, parseSlotAmounts } from "@/lib/server/validate";
+import { addSheetTitles, getAccountTitles, getSheetTitles, listRecurring } from "@/lib/server/store";
+import { parseEntryBody, parseRecurringBody, parseSimpleEntry, parseSlotAmounts, slotAmount } from "@/lib/server/validate";
 import { allowedTitles, yearOfName } from "@/lib/summary";
 
 async function context(ctx: RouteContext<"/api/sheets/[id]/entries">) {
@@ -85,22 +85,9 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]
   });
 }
 
-/** 定期の列（収入（定期）・支出（定期））の行なら、対応する定期の種類を返す */
-function fixedKind(r: { incomeFixed: string; expenseFixed: string }): "income" | "expense" | null {
-  if (r.expenseFixed !== "0") return "expense";
-  if (r.incomeFixed !== "0") return "income";
-  return null;
-}
-
-/** 定期の一覧に登録されている行は、収支入力ではなく「定期一覧」から編集・削除する */
-async function assertNotRegisteredRecurring(
-  email: string,
-  r: { incomeFixed: string; expenseFixed: string; content: string; accountTitle: string },
-) {
-  const kind = fixedKind(r);
-  if (kind && (await findRecurringForRow(email, kind, r.content, r.accountTitle)).length) {
-    throw new BadRequest("定期の行です。「定期一覧」から編集・削除してください");
-  }
+/** 登録中の定期で作られた行なら、その種類 */
+async function recurringKindOf(email: string, spreadsheetId: string, r: Parameters<typeof registeredKindOfRow>[1]) {
+  return registeredKindOfRow(await listRecurring(email, false), r, spreadsheetId);
 }
 
 export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]/entries">) {
@@ -108,11 +95,26 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/sheets/[id
     const { id, session, auth, year, titles, rules } = await context(ctx);
     const body = await req.json();
     const { month, no } = monthNo(body);
-    const entry = parseEntryBody(body.entry, titles, year);
     const rows = await readMonthFull(auth, id, month);
     const before = rowOf(rows, no);
     if (!before) throw new BadRequest(`No.${no} の行が見つかりません`);
-    await assertNotRegisteredRecurring(session.email, before);
+    // 登録中の定期で作られた行は、金額だけ変えられる（日付・内容・勘定科目はそのまま。定期一覧との結び付きを保つ）
+    const kind = await recurringKindOf(session.email, id, before);
+    if (kind) {
+      const col = kind === "income" ? "incomeFixed" : "expenseFixed";
+      const amount = slotAmount((body.entry ?? {})[col]);
+      await updateEntry(auth, id, month, no, {
+        date: before.date,
+        accountTitle: before.accountTitle,
+        content: before.content,
+        incomeTemp: "0",
+        expense: "0",
+        incomeFixed: kind === "income" ? amount : "0",
+        expenseFixed: kind === "expense" ? amount : "0",
+      }, rows);
+      return json({ ok: true });
+    }
+    const entry = parseEntryBody(body.entry, titles, year);
     await updateEntry(auth, id, month, no, entry, rows);
     await addSheetTitles(id, rules.toRegister(entry.accountTitle));
     return json({ ok: true });
@@ -121,12 +123,12 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/sheets/[id
 
 export async function DELETE(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]/entries">) {
   return handleWithValidation(async () => {
-    const { id, session, auth } = await context(ctx);
+    const { id, auth } = await context(ctx);
     const { month, no } = monthNo(await req.json());
     const rows = await readMonthFull(auth, id, month);
     const before = rowOf(rows, no);
     if (!before) throw new BadRequest(`No.${no} の行が見つかりません`);
-    await assertNotRegisteredRecurring(session.email, before);
+    // 登録中の定期で作られた行も、1 行だけ消せる（定期一覧には残り、その日付の枠は行が無い状態になる）
     await deleteEntry(auth, id, month, no, rows);
     return json({ ok: true });
   });

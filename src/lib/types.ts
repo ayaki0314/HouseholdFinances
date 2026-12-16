@@ -26,7 +26,11 @@ export interface EntryValues {
   expenseFixed: number;
 }
 
-export type EntryWithValues = EntryRow & { values: EntryValues };
+export type EntryWithValues = EntryRow & {
+  values: EntryValues;
+  /** 登録中の定期で作られた行なら、その種類（収支入力の編集では、金額だけ変えられる） */
+  recurringKind?: "income" | "expense";
+};
 
 export type NewEntry = Omit<EntryRow, "no">;
 

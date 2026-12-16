@@ -194,6 +194,32 @@ export function assignSlotRows<T extends { date: string; month: number; row: num
   return out;
 }
 
+/**
+ * スプレッドシートの行が、登録中の定期で作られた行なら、その種類（収入か支出）を返す。
+ * 定期の列（収入（定期）・支出（定期））にだけ金額がある行か、金額 0 の枠の行で、種類・内容・勘定科目が登録中の定期と同じもの。
+ * 行と定期の結び付けは定期一覧と同じ（種類・内容・勘定科目）。金額はどこにも保存しない。
+ */
+export function registeredKindOfRow(
+  items: Pick<RecurringItem, "kind" | "content" | "accountTitle" | "spreadsheetId">[],
+  r: { incomeTemp: string; incomeFixed: string; expense: string; expenseFixed: string; content: string; accountTitle: string },
+  spreadsheetId: string,
+): RecurringKind | null {
+  const zero = (v: string) => !v || v === "0";
+  let kinds: RecurringKind[] = [];
+  if (zero(r.incomeTemp) && zero(r.expense)) {
+    if (!zero(r.expenseFixed) && zero(r.incomeFixed)) kinds = ["expense"];
+    else if (!zero(r.incomeFixed) && zero(r.expenseFixed)) kinds = ["income"];
+    else if (zero(r.incomeFixed) && zero(r.expenseFixed)) kinds = ["expense", "income"];
+  }
+  for (const k of kinds) {
+    const hit = items.some(
+      (i) => i.kind === k && i.content === r.content && i.accountTitle === r.accountTitle && (!i.spreadsheetId || i.spreadsheetId === spreadsheetId),
+    );
+    if (hit) return k;
+  }
+  return null;
+}
+
 /** 通知・一覧に出す「いつ」の説明（金額は含めない） */
 export function scheduleLabel(s: Schedule): string {
   const until = `${s.endMonth.slice(0, 4)}年${Number(s.endMonth.slice(5, 7))}月まで`;

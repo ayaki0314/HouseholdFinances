@@ -4,7 +4,8 @@ import { requireGoogle } from "@/lib/server/google";
 import { handle, json } from "@/lib/server/http";
 import { readMonth, readYearSummaries } from "@/lib/server/sheets";
 import { expenseTitleList } from "@/lib/sheetFormulas";
-import { deleteSheetData, getAccountTitles, getSheetTitles, getUser, removePendingShare, removeSheetFromUser } from "@/lib/server/store";
+import { deleteSheetData, getAccountTitles, getSheetTitles, getUser, listRecurring, removePendingShare, removeSheetFromUser } from "@/lib/server/store";
+import { registeredKindOfRow } from "@/lib/recurring";
 import { yearOfName } from "@/lib/summary";
 
 /**
@@ -16,7 +17,11 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]"
     const { id } = await ctx.params;
     const { session, auth } = await requireGoogle();
     const month = Number(req.nextUrl.searchParams.get("month"));
-    if (month >= 1 && month <= 12) return json({ rows: await readMonth(auth, id, month) });
+    if (month >= 1 && month <= 12) {
+      // 登録中の定期で作られた行には印を付ける（収支入力の編集で、金額だけ変えられるようにする）
+      const [rows, items] = await Promise.all([readMonth(auth, id, month), listRecurring(session.email, false)]);
+      return json({ rows: rows.map((r) => ({ ...r, recurringKind: registeredKindOfRow(items, r, id) ?? undefined })) });
+    }
     // output に並べる支出の勘定科目：共通＋このスプレッドシート別
     const [mine, sheetTitles] = await Promise.all([getAccountTitles(session.email), getSheetTitles(id)]);
     const expected = expenseTitleList(mine.common, sheetTitles);
