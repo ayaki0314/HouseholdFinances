@@ -111,7 +111,7 @@ export async function completePendingShares(email: string, ids: string[]) {
 // ---------- account titles ----------
 export const DEFAULT_ACCOUNT_TITLES = [
   "食費",
-  "日用品",
+  "日用品費",
   "交通費",
   "家賃",
   "水道光熱費",
